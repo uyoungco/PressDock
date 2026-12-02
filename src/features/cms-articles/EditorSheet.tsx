@@ -27,7 +27,8 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SearchableSelect } from "@/components/common/SearchableSelect";
 import { MaterialImage } from "@/features/channels/MaterialImage";
-import { articleService, articleImageUrl } from "./service";
+import { articleImageUrl } from "./service";
+import { useArticleImage } from "./use-article-image";
 import { cn } from "@/lib/utils";
 import type { ArticleClass, ArticleUpdate } from "@/types/cms-article";
 const RichTextEditor = lazy(() => import("./RichTextEditor"));
@@ -87,40 +88,16 @@ export function EditorSheet({
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(
     null,
   );
-  const gate = useRef(false);
   const latest = useRef({ input, onChange });
   latest.current = { input, onChange };
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  // 文件上传结果只回填当前文章；旧会话的 IPC 结果由公共客户端丢弃。
-  async function upload(
-    file: File,
-    field: "titlePic" | "titlePic2" | "titlePic3",
-  ) {
-    if (busy || uploading || gate.current) return;
-    gate.current = true;
-    onUploading(true);
-    try {
-      const image = await articleService.upload(file);
-      if (mounted.current)
-        latest.current.onChange({
-          ...latest.current.input,
-          [field]: image.url,
-        });
-    } catch (error) {
-      if (mounted.current)
-        onError(error instanceof Error ? error.message : "上传失败");
-    } finally {
-      gate.current = false;
-      if (mounted.current) onUploading(false);
-    }
-  }
-  const locked = busy || uploading;
+  const image = useArticleImage({
+    input,
+    busy: busy || uploading,
+    onChange,
+    onWorking: onUploading,
+    onError,
+  });
+  const locked = busy || uploading || image.working;
   function addTag() {
     const value = tag.trim();
     if (value && !input.tags.includes(value))
@@ -167,19 +144,7 @@ export function EditorSheet({
                   onChange={(event) =>
                     onChange({ ...input, [field]: event.target.value })
                   }
-                  onPaste={(event) => {
-                    const file = [...event.clipboardData.items]
-                      .find(
-                        (item) =>
-                          item.kind === "file" &&
-                          item.type.startsWith("image/"),
-                      )
-                      ?.getAsFile();
-                    if (file) {
-                      event.preventDefault();
-                      void upload(file, field);
-                    }
-                  }}
+                  onPaste={(event) => image.paste(event, field)}
                 />
                 {!android && (
                   <Button
@@ -202,7 +167,7 @@ export function EditorSheet({
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    if (file) void upload(file, field);
+                    image.start(file, field);
                   }}
                 />
               </Field>
@@ -376,7 +341,6 @@ export function EditorSheet({
           if (
             event.repeat ||
             locked ||
-            gate.current ||
             !(event.target instanceof Element) ||
             event.target.closest('[role="dialog"]') !== event.currentTarget
           )
@@ -577,7 +541,9 @@ export function EditorSheet({
         >
           {!android && (
             <p className="mr-auto text-xs text-muted-foreground">
-              {uploading ? "图片上传后仍需保存文章" : "保存不执行审核或发布"}
+              {image.working || uploading
+                ? "图片上传后仍需保存文章"
+                : "保存不执行审核或发布"}
             </p>
           )}
           <Button variant="outline" disabled={locked} onClick={onClose}>
@@ -590,9 +556,16 @@ export function EditorSheet({
             title="保存修改（Ctrl+S）"
             aria-keyshortcuts="Control+s"
           >
-            {uploading ? "正在上传图片…" : busy ? "正在保存…" : "保存修改"}
+            {image.working && !image.uploading
+              ? "正在处理图片…"
+              : uploading || image.uploading
+                ? "正在上传图片…"
+                : busy
+                  ? "正在保存…"
+                  : "保存修改"}
           </Button>
         </SheetFooter>
+        {image.dialog}
         {
           <Dialog
             open={!!preview}

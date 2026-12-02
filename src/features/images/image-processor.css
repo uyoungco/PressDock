@@ -27,8 +27,11 @@
   background-size: 16px 16px;
 }
 
-/* 桌面渠道弹框专用；独立图片页和 Android 继续使用默认处理器。 */
-.channel-image-dialog[data-slot="dialog-content"] {
+/* 桌面素材与文章配图弹框共用；独立图片页和 Android 使用默认处理器。 */
+:is(
+  .channel-image-dialog,
+  .article-image-processing-dialog
+)[data-slot="dialog-content"] {
   width: calc(100% - 48px);
   max-width: 1120px;
   height: min(640px, calc(100dvh - 64px));
@@ -36,7 +39,7 @@
   padding: 0;
   gap: 0;
 }
-.channel-image-dialog-heading {
+:is(.channel-image-dialog-heading, .article-image-processing-dialog-heading) {
   display: flex;
   flex: 0 0 64px;
   min-width: 0;
@@ -45,18 +48,21 @@
   gap: 4px;
   padding: 8px 52px 8px 20px;
 }
-.channel-image-dialog-heading [data-slot="dialog-title"] {
+:is(.channel-image-dialog-heading, .article-image-processing-dialog-heading)
+  [data-slot="dialog-title"] {
   font-size: 18px;
   line-height: 24px;
 }
-.channel-image-dialog-heading [data-slot="dialog-description"] {
+:is(.channel-image-dialog-heading, .article-image-processing-dialog-heading)
+  [data-slot="dialog-description"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   line-height: 16px;
 }
-.channel-image-dialog > [data-slot="dialog-close"] {
+:is(.channel-image-dialog, .article-image-processing-dialog)
+  > [data-slot="dialog-close"] {
   top: 16px;
   right: 16px;
 }
@@ -420,10 +426,13 @@
   opacity: 0.6;
 }
 @media (max-height: 720px) {
-  .channel-image-dialog[data-slot="dialog-content"] {
+  :is(
+    .channel-image-dialog,
+    .article-image-processing-dialog
+  )[data-slot="dialog-content"] {
     height: calc(100dvh - 64px);
   }
-  .channel-image-dialog-heading {
+  :is(.channel-image-dialog-heading, .article-image-processing-dialog-heading) {
     flex-basis: 56px;
     padding-block: 8px;
     gap: 0;
@@ -440,7 +449,10 @@
   }
 }
 @media (max-width: 900px) {
-  .channel-image-dialog[data-slot="dialog-content"] {
+  :is(
+    .channel-image-dialog,
+    .article-image-processing-dialog
+  )[data-slot="dialog-content"] {
     width: calc(100% - 32px);
   }
   .image-dialog-workspace {

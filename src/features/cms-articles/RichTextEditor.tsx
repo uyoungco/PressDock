@@ -1281,7 +1281,7 @@ export default function RichTextEditor({
           <span>
             {isAndroid()
               ? "分页按正文中的光标位置插入"
-              : "工具栏按光标所在块分页；右键可在所点内容块后分页"}
+              : "拖动分页线调整位置；右键可在所点内容块后分页"}
           </span>
         </div>
       )}

@@ -222,6 +222,7 @@
 /* Tiptap 无默认排版；样式限定在正文内，编辑区和保护模式预览共用主题。 */
 .cms-rich-editor .cms-editor-body {
   position: relative;
+  container: cms-editor-body / inline-size;
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   min-height: 20rem;
   padding: 0.75rem;
@@ -264,36 +265,206 @@
   margin-block: 0.65em;
 }
 /* 分页标识由 Decoration 提供，隐藏机器标记但不改变 schema 和保存的 HTML。 */
-.cms-rich-editor .cms-editor-body .cms-page-break {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  margin-block: 1rem;
-  border-block: 1px dashed var(--border);
-  padding-block: 0.5rem;
-  padding-inline: 0.5rem;
-  color: var(--muted-foreground);
-  background: var(--muted);
-  font-size: 0;
-  cursor: default;
+.cms-rich-editor {
+  --page-break-background: #f0f2f5;
+  --page-break-foreground: #20242c;
+  --page-break-secondary: #505967;
+  --page-break-muted: #606b7a;
+  --page-break-border: #ccd2da;
+  --page-break-accent: #2457d6;
+  --page-break-hover: #edf2ff;
+  --page-break-hover-border: #8da5e4;
 }
-.cms-rich-editor .cms-editor-body .cms-page-break::before {
-  content: attr(data-page-label);
-  grid-column: 2;
-  grid-row: 1;
-  font-size: 0.75rem;
+.dark .cms-rich-editor {
+  --page-break-background: #252a32;
+  --page-break-foreground: #edf0f5;
+  --page-break-secondary: #bec5d0;
+  --page-break-muted: #b1bac8;
+  --page-break-border: #4c5666;
+  --page-break-accent: #9ab8ff;
+  --page-break-hover: #2a3346;
+  --page-break-hover-border: #7187b1;
+}
+.cms-rich-editor .cms-editor-body .cms-page-break {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  margin-block: 20px;
+  border: 1px solid var(--page-break-border);
+  border-left: 3px solid var(--page-break-accent);
+  border-radius: 6px;
+  padding: 0 12px 0 8px;
+  color: var(--page-break-foreground);
+  background: var(--page-break-background);
+  font-size: 0;
+  line-height: 20px;
+  cursor: default;
+  white-space: nowrap;
+  transition:
+    background 140ms ease-out,
+    border-color 140ms ease-out;
+}
+.cms-rich-editor .cms-page-break-controls {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
+}
+.cms-rich-editor .cms-page-break-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cms-rich-editor .cms-page-break-name {
+  color: var(--page-break-accent);
+  font-size: 14px;
+  font-weight: 500;
+}
+.cms-rich-editor .cms-page-break-pages {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.cms-rich-editor .cms-page-break-pages svg {
+  color: var(--page-break-muted);
+}
+.cms-rich-editor .cms-page-break-hint {
+  margin-left: auto;
+  padding-right: 4px;
+  color: var(--page-break-muted);
+  font-size: 12px;
 }
 .cms-rich-editor .cms-editor-body .cms-page-break-source {
   display: none;
 }
+.cms-rich-editor .cms-page-break[data-cms-page-break-draggable="true"] {
+  cursor: grab;
+  user-select: none;
+  touch-action: auto;
+}
+.cms-rich-editor .cms-page-break-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--page-break-border);
+  padding-right: 8px;
+  color: var(--page-break-secondary);
+}
+.cms-rich-editor
+  .cms-page-break[data-cms-page-break-draggable="false"]
+  :is(.cms-page-break-grip, .cms-page-break-hint) {
+  display: none;
+}
+.cms-rich-editor .cms-page-break[data-cms-page-break-draggable="true"]:hover {
+  background: var(--page-break-hover);
+  border-color: var(--page-break-hover-border);
+  border-left-color: var(--page-break-accent);
+}
+.cms-rich-editor
+  .cms-page-break[data-cms-page-break-draggable="true"]:hover
+  :is(.cms-page-break-grip, .cms-page-break-hint) {
+  color: var(--page-break-accent);
+}
+.cms-rich-editor .cms-editor-body[data-cms-page-break-dragging="true"],
+.cms-rich-editor .cms-editor-body[data-cms-page-break-dragging="true"] * {
+  cursor: grabbing;
+  user-select: none;
+}
+.cms-rich-editor .cms-page-break-drag-source {
+  opacity: 0.56;
+}
+.cms-rich-editor .cms-page-break-drop-target {
+  display: block;
+  position: relative;
+  height: 0;
+  pointer-events: none;
+}
+.cms-rich-editor .cms-page-break-drop-label {
+  position: absolute;
+  inset-inline: 0;
+  top: -10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--page-break-accent);
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.cms-rich-editor .cms-page-break-drop-label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.cms-rich-editor .cms-page-break-drop-label::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  background: currentColor;
+}
 .cms-rich-editor .cms-editor-body .cms-page-break-delete {
-  grid-column: 3;
-  grid-row: 1;
-  justify-self: end;
-  max-width: 100%;
-  height: auto;
-  min-height: 1.5rem;
-  white-space: normal;
+  gap: 6px;
+  height: 28px;
+  border: 0;
+  border-left: 1px solid var(--page-break-border);
+  border-radius: 0;
+  padding: 0 0 0 12px;
+  color: var(--page-break-secondary);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.cms-rich-editor .cms-editor-body .cms-page-break-delete:hover {
+  color: var(--destructive);
+}
+.cms-rich-editor .cms-editor-body .cms-page-break-delete:focus-visible {
+  outline: 2px solid var(--page-break-accent);
+  outline-offset: 4px;
+  border-radius: 2px;
+  box-shadow: none;
+}
+.cms-rich-editor .cms-page-break-delete svg {
+  width: 16px;
+  height: 16px;
+}
+@container cms-editor-body (max-width: 640px) {
+  .cms-rich-editor .cms-page-break-hint {
+    display: none;
+  }
+  .cms-rich-editor .cms-editor-body .cms-page-break,
+  .cms-rich-editor .cms-page-break-controls {
+    gap: 8px;
+  }
+  .cms-rich-editor .cms-page-break-pages {
+    gap: 6px;
+  }
+}
+@container cms-editor-body (max-width: 400px) {
+  .cms-rich-editor .cms-page-break-name {
+    display: none;
+  }
+}
+@container cms-editor-body (max-width: 320px) {
+  .cms-rich-editor .cms-page-break-delete-label {
+    display: none;
+  }
 }
 .cms-rich-editor .cms-page-preview {
   min-height: 10rem;
@@ -498,7 +669,9 @@ html[data-platform="android"] [data-channel-dialog="detail"] h2,
 html[data-platform="android"] [data-channel-dialog="detail"] p {
   overflow-wrap: anywhere;
 }
-html[data-platform="android"] [data-channel-dialog="image"] .image-processor {
+html[data-platform="android"]
+  :is([data-channel-dialog="image"], [data-article-dialog="image-processing"])
+  .image-processor {
   display: flex;
   height: 100%;
   min-height: 0;
@@ -506,8 +679,8 @@ html[data-platform="android"] [data-channel-dialog="image"] .image-processor {
   flex-direction: column;
 }
 html[data-platform="android"]
-  [data-channel-dialog="image"]
-  [data-slot="channel-image-editor"]
+  :is([data-channel-dialog="image"], [data-article-dialog="image-processing"])
+  :is([data-slot="channel-image-editor"], [data-slot="article-image-editor"])
   > :not(.image-processor) {
   height: 100%;
   min-height: 0;
@@ -515,13 +688,13 @@ html[data-platform="android"]
   overflow-wrap: anywhere;
 }
 html[data-platform="android"]
-  [data-channel-dialog="image"]
+  :is([data-channel-dialog="image"], [data-article-dialog="image-processing"])
   .image-processor
   > :first-child {
   flex-shrink: 0;
 }
 html[data-platform="android"]
-  [data-channel-dialog="image"]
+  :is([data-channel-dialog="image"], [data-article-dialog="image-processing"])
   [data-slot="image-workspace"] {
   display: block;
   min-height: 0;
@@ -530,7 +703,7 @@ html[data-platform="android"]
   overscroll-behavior: contain;
 }
 html[data-platform="android"]
-  [data-channel-dialog="image"]
+  :is([data-channel-dialog="image"], [data-article-dialog="image-processing"])
   [data-slot="image-canvas"] {
   height: 32dvh;
   min-height: 128px;
@@ -623,7 +796,7 @@ html[data-platform="android"]
     flex: none;
   }
 }
-.channel-image-dialog {
+:is(.channel-image-dialog, .article-image-processing-dialog) {
   --primary: #2457d6;
   --primary-foreground: #fff;
   --ring: #2457d6;
@@ -631,7 +804,7 @@ html[data-platform="android"]
   --image-warning-background: #fff8e9;
   --image-warning-foreground: #936016;
 }
-.dark .channel-image-dialog {
+.dark :is(.channel-image-dialog, .article-image-processing-dialog) {
   --primary: #9ab8ff;
   --primary-foreground: #13264d;
   --ring: #9ab8ff;
@@ -788,7 +961,8 @@ html[data-platform="android"] [data-article-dialog="edit"],
 html[data-platform="android"] [data-article-dialog="filter"],
 html[data-platform="android"] [data-article-dialog="source"],
 html[data-platform="android"] [data-article-dialog="pagination"],
-html[data-platform="android"] [data-article-dialog="image"] {
+html[data-platform="android"] [data-article-dialog="image"],
+html[data-platform="android"] [data-article-dialog="image-processing"] {
   --tw-translate-x: 0;
   --tw-translate-y: 0;
   inset: 0;
@@ -1161,28 +1335,6 @@ html[data-platform="android"]:has([data-mobile-articles])
   font-size: 20px;
   font-weight: 500;
   line-height: 1.5;
-}
-.article-rich-workspace .cms-editor-body .cms-page-break {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  border: 0;
-  background: transparent;
-  color: var(--primary);
-  padding: 0;
-  margin-block: 24px;
-}
-.article-rich-workspace .cms-editor-body .cms-page-break::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  border-top: 1px dashed color-mix(in srgb, var(--primary) 35%, transparent);
-  order: 1;
-}
-.article-rich-workspace .cms-editor-body .cms-page-break-delete {
-  color: var(--primary);
-  background: transparent;
-  order: 2;
 }
 .article-body-meta {
   display: flex;
@@ -1991,15 +2143,6 @@ html[data-platform="android"] .cms-rich-editor .cms-editor-body {
   background: var(--card);
   font-size: 16px;
   line-height: 1.875;
-}
-html[data-platform="android"]
-  .cms-rich-editor
-  .cms-editor-body
-  .cms-page-break {
-  border-block: 1px solid var(--border);
-  border-left: 3px solid var(--primary);
-  background: var(--accent);
-  color: var(--primary);
 }
 html[data-platform="android"] [data-slot="mobile-import"] {
   gap: 12px;
