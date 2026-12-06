@@ -17,7 +17,12 @@ import type {
 
 vi.mock("@/features/images/service", async (original) => ({
   ...(await original<typeof import("@/features/images/service")>()),
-  imageService: { inspect: vi.fn(), process: vi.fn(), export: vi.fn() },
+  imageService: {
+    inspect: vi.fn(),
+    process: vi.fn(),
+    export: vi.fn(),
+    release: vi.fn(),
+  },
 }));
 const file = new File(["original"], "original.png", { type: "image/png" });
 const result: ImageProcessorResult = {
@@ -36,7 +41,8 @@ beforeEach(() => {
     height: 800,
     format: "png",
     byteSize: 8,
-    previewBase64: "AQID",
+    previewMimeType: "image/webp",
+    previewBytes: new Uint8Array([1, 2, 3]),
   });
   vi.mocked(imageService.process).mockResolvedValue({
     result,
@@ -350,11 +356,27 @@ it("读取阶段取消立即终止检查，即使父组件暂未卸载也不回�
       height: 800,
       format: "png",
       byteSize: 8,
-      previewBase64: "AQID",
+      previewMimeType: "image/webp",
+      previewBytes: new Uint8Array([1, 2, 3]),
     }),
   );
   expect(
     screen.queryByRole("region", { name: "图片处理组件" }),
   ).not.toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("已取消");
+});
+
+it("更换图片或卸载组件时主动释放对应原图缓存", async () => {
+  const second = new File(["second"], "second.png", { type: "image/png" });
+  const { rerender, unmount } = render(
+    <ImageProcessor image={file} onConfirm={vi.fn()} onCancel={vi.fn()} />,
+  );
+  await screen.findByRole("region", { name: "图片处理组件" });
+  rerender(
+    <ImageProcessor image={second} onConfirm={vi.fn()} onCancel={vi.fn()} />,
+  );
+  expect(imageService.release).toHaveBeenCalledWith(file);
+  await screen.findByRole("region", { name: "图片处理组件" });
+  unmount();
+  expect(imageService.release).toHaveBeenCalledWith(second);
 });

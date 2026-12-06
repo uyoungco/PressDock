@@ -1,8 +1,17 @@
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import Channels from "@/pages/Channels";
+import { useChannelController } from "@/features/channels/use-channel-controller";
 import { channelService, readChannelQuery } from "@/features/channels/service";
 import { AppProviders } from "@/app/providers";
 import { deferred, material, materialPage } from "./cms-fixtures";
@@ -398,6 +407,68 @@ describe("渠道素材筛选、分页和详情", () => {
       ),
     );
     expect(channelQueryMemory.read()?.channel).toBe("");
+    router.dispose();
+  });
+
+  it("列表数据先于懒加载视口挂载时，仍正确绑定滚动监听并在返回后恢复原位置", async () => {
+    function LazyViewportHarness() {
+      const controller = useChannelController();
+      const [ready, setReady] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setReady(true)}>
+            挂载懒加载视图
+          </button>
+          <span data-testid="data-status">
+            {controller.matchingResult ? "已就绪" : "加载中"}
+          </span>
+          {ready && (
+            <div
+              ref={controller.listViewport}
+              role="region"
+              aria-label="懒加载渠道视口"
+            />
+          )}
+        </div>
+      );
+    }
+    const router = createMemoryRouter(
+      [
+        { path: "/channels", element: <LazyViewportHarness /> },
+        { path: "/elsewhere", element: <p>其他页面</p> },
+      ],
+      { initialEntries: ["/channels?pagesize=10"] },
+    );
+    render(
+      <AppProviders>
+        <RouterProvider router={router} />
+      </AppProviders>,
+    );
+    // 先等列表数据完全就绪，此时懒加载视口尚未挂载。
+    await waitFor(() =>
+      expect(screen.getByTestId("data-status")).toHaveTextContent("已就绪"),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "挂载懒加载视图" }),
+    );
+    const firstViewport = screen.getByRole("region", {
+      name: "懒加载渠道视口",
+    });
+    firstViewport.scrollTop = 260;
+    fireEvent.scroll(firstViewport);
+
+    // 离开页面再返回，数据从缓存立即就绪，视口再次延迟挂载后必须恢复 260 位置。
+    await act(() => router.navigate("/elsewhere"));
+    await act(() => router.navigate("/channels?pagesize=10"));
+    await waitFor(() =>
+      expect(screen.getByTestId("data-status")).toHaveTextContent("已就绪"),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "挂载懒加载视图" }),
+    );
+    expect(
+      screen.getByRole("region", { name: "懒加载渠道视口" }).scrollTop,
+    ).toBe(260);
     router.dispose();
   });
 });

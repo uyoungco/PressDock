@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import MobileSettings from "./MobileSettings";
 import { isAndroid } from "@/lib/platform";
 import { useAtom } from "jotai";
 import { toast } from "sonner";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DesktopSettingsProvider } from "@/features/settings/DesktopSettingsProvider";
 import { ConfigSyncStatus } from "@/features/settings-sync/ConfigBoundary";
@@ -13,15 +13,24 @@ import { themeAtom } from "@/atoms/theme";
 import { systemService, type AppInfo } from "@/services/tauri/system";
 import { isDesktop } from "@/services/tauri/client";
 import { useAuth } from "@/hooks/use-auth";
-import { HarvestSettings } from "@/features/import/HarvestSettings";
-import { ImagePresetSettings } from "@/features/image-presets/ImagePresetSettings";
-import { ModelSettings } from "@/features/ai/ModelSettings";
-import { TemplateSettings } from "@/features/ai/TemplateSettings";
 import {
   GeneralSettings,
   ServiceConnections,
   AboutApplication,
 } from "./sections";
+
+import {
+  HarvestSettings,
+  ImagePresetSettings,
+  ModelSettings,
+  TemplateSettings,
+} from "./lazy-sections";
+
+const MobileSettings = lazy(() => import("./MobileSettings"));
+
+const settingsFallback = (
+  <Skeleton aria-label="正在加载设置模块" className="h-64 w-full" />
+);
 
 export default function Settings() {
   const { synchronizing } = useSettingsActivity();
@@ -55,6 +64,20 @@ export default function Settings() {
   };
   const [theme, setTheme] = useAtom(themeAtom);
   const auth = useAuth();
+  const userId = auth.session?.user.userId;
+  const [visited, setVisited] = useState<{
+    userId: number | undefined;
+    tabs: Set<string>;
+  }>(() => ({ userId, tabs: new Set([tab]) }));
+  useEffect(() => {
+    setVisited((previous) => {
+      if (previous.userId !== userId) return { userId, tabs: new Set([tab]) };
+      if (previous.tabs.has(tab)) return previous;
+      return { userId, tabs: new Set(previous.tabs).add(tab) };
+    });
+  }, [tab, userId]);
+  const mounted = (name: string) =>
+    name === tab || (visited.userId === userId && visited.tabs.has(name));
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [health, setHealth] = useState("正在检查…");
   useEffect(() => {
@@ -85,14 +108,16 @@ export default function Settings() {
   // Android 保留独立导航与表单流程，紧凑工作区只在网页和桌面启用。
   if (android)
     return (
-      <MobileSettings
-        key={auth.session?.user.userId}
-        theme={theme}
-        onThemeChange={setTheme}
-        health={health}
-        info={info}
-        session={auth.session}
-      />
+      <Suspense fallback={settingsFallback}>
+        <MobileSettings
+          key={auth.session?.user.userId}
+          theme={theme}
+          onThemeChange={setTheme}
+          health={health}
+          info={info}
+          session={auth.session}
+        />
+      </Suspense>
     );
   return (
     <DesktopSettingsProvider key={auth.session?.user.userId}>
@@ -141,15 +166,19 @@ export default function Settings() {
               hidden={tab !== "harvest"}
               className="settings-module"
             >
-              <HarvestSettings
-                active={tab === "harvest"}
-                onConfigurePagination={() => {
-                  go("ai-templates", "pagination");
-                }}
-                onConfigureOrganization={() =>
-                  go("ai-templates", "bodyOrganization")
-                }
-              />
+              {mounted("harvest") && (
+                <Suspense fallback={settingsFallback}>
+                  <HarvestSettings
+                    active={tab === "harvest"}
+                    onConfigurePagination={() => {
+                      go("ai-templates", "pagination");
+                    }}
+                    onConfigureOrganization={() =>
+                      go("ai-templates", "bodyOrganization")
+                    }
+                  />
+                </Suspense>
+              )}
             </TabsContent>
             <TabsContent
               value="image-presets"
@@ -157,7 +186,11 @@ export default function Settings() {
               hidden={tab !== "image-presets"}
               className="settings-module settings-presets-module"
             >
-              <ImagePresetSettings />
+              {mounted("image-presets") && (
+                <Suspense fallback={settingsFallback}>
+                  <ImagePresetSettings />
+                </Suspense>
+              )}
             </TabsContent>
             <TabsContent value="services" className="settings-module">
               <ServiceConnections
@@ -177,7 +210,11 @@ export default function Settings() {
               hidden={tab !== "ai-models"}
               className="settings-module"
             >
-              <ModelSettings active={tab === "ai-models"} />
+              {mounted("ai-models") && (
+                <Suspense fallback={settingsFallback}>
+                  <ModelSettings active={tab === "ai-models"} />
+                </Suspense>
+              )}
             </TabsContent>
             <TabsContent
               value="ai-templates"
@@ -185,17 +222,21 @@ export default function Settings() {
               hidden={tab !== "ai-templates"}
               className="settings-module settings-template-module"
             >
-              <TemplateSettings
-                active={tab === "ai-templates"}
-                onPurposeChange={(purpose) => go("ai-templates", purpose)}
-                initialPurpose={
-                  params.get("purpose") === "pagination"
-                    ? "pagination"
-                    : params.get("purpose") === "bodyOrganization"
-                      ? "bodyOrganization"
-                      : "title"
-                }
-              />
+              {mounted("ai-templates") && (
+                <Suspense fallback={settingsFallback}>
+                  <TemplateSettings
+                    active={tab === "ai-templates"}
+                    onPurposeChange={(purpose) => go("ai-templates", purpose)}
+                    initialPurpose={
+                      params.get("purpose") === "pagination"
+                        ? "pagination"
+                        : params.get("purpose") === "bodyOrganization"
+                          ? "bodyOrganization"
+                          : "title"
+                    }
+                  />
+                </Suspense>
+              )}
             </TabsContent>
           </div>
         </Tabs>

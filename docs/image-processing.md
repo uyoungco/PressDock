@@ -46,14 +46,17 @@ exoquant 0.2 的默认内部颜色逆变换会在逆 Gamma 之后才消除 Alpha
 
 ## IPC 与生命周期
 
-- `image_inspect({ jobId, input })`：检查内容、资源、方向、ICC，返回源尺寸 / 格式 / 实际字节及最多 1600 像素的规范化 PNG 预览。
-- `image_process({ request })`：`input` 为 `{ dataBase64, mimeType }`；`crop` 为 0–1 归一化选区；可带 `size`、`maxBytes`，必须带 `format` 与 `quality`。返回实际编码字节及元信息。
-- `image_cancel({ jobId })`：设置取消标记。无需有效会话，以便会话失效后仍可清理工作。
-- `image_export({ jobId, input, format, fileName })`：复核图片后打开系统另存为，仅实际写入成功返回 `saved: true`。
+图片检查、处理与导出响应统一采用长度前缀二进制帧 `[4 字节大端 meta_len][UTF-8 JSON meta][原始图片字节]`（禁止空载荷）。桌面端请求直接通过 Tauri 原生二进制请求体（`InvokeBody::Raw`）发送该帧；Android 端因 WebView `shouldInterceptRequest` 无法读取请求体，Tauri 2 请求通道仅支持 `postMessage` JSON（`InvokeBody::Json`），上传原图时发送 `{ meta, dataBase64 }`，命中进程内存 `sourceId` 缓存后省略 `dataBase64` 仅传元数据；两端响应均返回原生二进制帧。
 
-检查、处理、导出均验证工作区会话，并在异步结果返回前复核会话版本。任务使用 UUID，取消、卸载、参数变化和会话失效不会回填旧结果。原生库内部的单次解码 / 编码调用不能在任意指令处抢占，取消检查发生在调用前后及逐行处理边界；期间保持并发资源限制，完成后丢弃结果并清理登记。
+- `image_inspect`：元数据为 `{ jobId, mimeType }`，载荷为原图字节。检查内容、资源、方向、ICC，在进程内存中按登录代际缓存已解码原图（最多保留 2 张），返回源尺寸 / 格式 / 实际字节、`previewMimeType: "image/webp"`、`sourceId` 及最多 1600 像素的规范化 WebP 预览字节。
+- `image_process`：元数据为 `{ jobId, sourceId?, mimeType?, crop, size?, format, maxBytes?, quality }`；`crop` 为 0–1 归一化选区。优先凭 `sourceId` 复用已解码原图（零图片字节传输）；若缓存已失效返回 `IMAGE_CACHE_MISS`，前端自动重传原图字节并在处理完成后回填新 `sourceId`。返回实际编码字节及元信息（含 `byteSize` 与可选新 `sourceId`）。
+- `image_cancel({ jobId })`：设置取消标记并记录有界提前取消墓碑（早于任务登记到达的取消也会立即中止后续启动与导出对话框）。无需有效会话，以便会话失效后仍可清理工作。
+- `image_release({ sourceId })`：主动释放指定 `sourceId` 或全部（`null`）进程内存原图缓存；关闭处理器、换图、卸载及退出登录（不等远端注销 HTTP 返回）时均立即释放。
+- `image_export`：元数据为 `{ jobId, mimeType, format, fileName }`，载荷为待导出图片字节。复核图片与取消状态后打开系统另存为，仅实际写入成功返回 `saved: true`。
 
-图片处理本身提供四个明确的图片命令。组件不调用 invoke，所有 IPC 由 Zod 校验。独立图片页只处理并另存为，素材表单在用户确认结果后通过现有 CMS 上传业务服务上传。
+检查、处理、导出均验证工作区会话，在解析轻量元数据后即登记任务、取得并发许可后才在阻塞线程执行大载荷解码，并在缓存回写与结果返回前在会话锁内复核会话代际与取消标记。任务使用 UUID，取消、卸载、参数变化和会话失效不会回填旧结果。原生库内部的单次解码 / 编码调用不能在任意指令处抢占，取消检查发生在调用前后及逐行处理边界；期间保持并发资源限制，完成后丢弃结果并清理登记。
+
+图片处理本身提供五个明确的图片命令（`image_inspect`、`image_process`、`image_cancel`、`image_release`、`image_export`）。组件不调用 invoke，所有 IPC 由 Zod 校验。独立图片页只处理并另存为，素材表单在用户确认结果后通过现有 CMS 上传业务服务上传。
 
 ## 子渠道预设与素材表单
 

@@ -39,12 +39,17 @@ pub struct LogoutResult {
     pub credentials_cleared: bool,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct PromoteImage {
     pub mime_type: String,
     pub byte_size: usize,
-    pub data_base64: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromoteImageMeta {
+    pub mime_type: String,
+    pub byte_size: usize,
 }
 
 #[derive(Serialize)]

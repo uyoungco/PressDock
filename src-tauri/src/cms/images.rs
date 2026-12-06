@@ -1,5 +1,4 @@
 use super::{CmsError, PromoteImage};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Client, StatusCode, header};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -126,7 +125,7 @@ impl ImageLoader {
             return Ok(PromoteImage {
                 mime_type,
                 byte_size: bytes.len(),
-                data_base64: STANDARD.encode(bytes),
+                bytes,
             });
         }
         unreachable!("redirect loop always returns")
@@ -177,7 +176,7 @@ mod tests {
             .unwrap();
         assert_eq!(image.mime_type, "image/png");
         assert_eq!(image.byte_size, 11);
-        assert_eq!(STANDARD.decode(image.data_base64).unwrap(), b"image bytes");
+        assert_eq!(image.bytes, b"image bytes");
         let requests = server.received_requests().await.unwrap();
         assert!(!requests[0].headers.contains_key("authorization"));
         assert!(!requests[0].headers.contains_key("cookie"));

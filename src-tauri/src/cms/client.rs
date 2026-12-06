@@ -415,9 +415,15 @@ impl CmsService {
     }
 
     pub async fn logout(&self) -> LogoutResult {
+        self.logout_with_cleanup(|| {}).await
+    }
+
+    pub async fn logout_with_cleanup(&self, on_memory_cleared: impl FnOnce()) -> LogoutResult {
         let _operation = self.auth_operations.lock().await;
         let credential = self.state.lock().await.credential.clone();
         self.clear_memory().await;
+        // 内存会话已清除且代际已递增，不等远端注销请求，立即执行本地资源清理（如原图缓存）。
+        on_memory_cleared();
         let credentials_cleared = self.vault_clear().await;
         let remote_succeeded = if let Some(credential) = credential {
             self.send(
@@ -464,19 +470,45 @@ impl CmsService {
     }
 
     pub async fn ensure_generation(&self, generation: u64) -> Result<(), CmsError> {
+        self.run_if_generation(generation, || ()).await
+    }
+
+    /// 在持有会话状态锁的前提下核对代际并执行回调，避免登出切换会话与缓存写入竞态。
+    pub(crate) async fn run_if_generation<T>(
+        &self,
+        generation: u64,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, CmsError> {
         #[cfg(feature = "android-demo")]
         if let Some(demo) = &self.demo {
-            return if demo.authorize().await? == generation {
-                Ok(())
-            } else {
-                Err(CmsError::new("SESSION_CHANGED", "演示会话已变化"))
-            };
+            return demo.run_if_generation(generation, action).await;
         }
         let state = self.state.lock().await;
         if state.generation != generation || state.session.is_none() {
             return Err(CmsError::new("SESSION_CHANGED", "登录状态已变化，请重试"));
         }
-        Ok(())
+        Ok(action())
+    }
+
+    /// 在持有会话状态锁的前提下核对代际并执行本机异步写入，确保会话切换与 SQLite 提交原子互斥。
+    pub(crate) async fn run_async_if_generation<T, F, Fut>(
+        &self,
+        generation: u64,
+        action: F,
+    ) -> Result<T, CmsError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = T>,
+    {
+        #[cfg(feature = "android-demo")]
+        if let Some(demo) = &self.demo {
+            return demo.run_async_if_generation(generation, action).await;
+        }
+        let state = self.state.lock().await;
+        if state.generation != generation || state.session.is_none() {
+            return Err(CmsError::new("SESSION_CHANGED", "登录状态已变化，请重试"));
+        }
+        Ok(action().await)
     }
 
     pub(crate) async fn settings_authorization(&self) -> Result<(u64, String), CmsError> {

@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSetAtom, useStore } from "jotai";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -52,7 +59,13 @@ export function useChannelController() {
     page: PromotePage;
   } | null>(null);
   const [selected, setSelected] = useState<PromoteRecord | null>(null);
-  const listViewport = useRef<HTMLDivElement>(null);
+  const listViewportNode = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  // 使用回调 ref 追踪实际挂载节点，避免懒加载视图晚于列表数据就绪时漏绑滚动监听与位置恢复。
+  const listViewport = useCallback((node: HTMLDivElement | null) => {
+    listViewportNode.current = node;
+    setViewport(node);
+  }, []);
   const mutationRefresh = useRef<{ key: string; deleted: boolean } | null>(
     null,
   );
@@ -94,7 +107,7 @@ export function useChannelController() {
     setSelected(null);
   }, [applied, remember]);
   useLayoutEffect(() => {
-    const node = listViewport.current;
+    const node = viewport;
     if (!node || !matchingResult) return;
     const positionKey = `${user}:${key}`;
     node.scrollTop = store.get(channelPositionsAtom)[positionKey] ?? 0;
@@ -112,7 +125,7 @@ export function useChannelController() {
       rememberPosition();
       node.removeEventListener("scroll", rememberPosition);
     };
-  }, [user, key, matchingResult, compact, store]);
+  }, [viewport, user, key, matchingResult, compact, store]);
   useEffect(() => {
     if (!list.data || list.isFetching || list.isError) return;
     const page = list.data;
@@ -158,7 +171,7 @@ export function useChannelController() {
     groups.find((group) => group.channel === draft.channel)?.subchannels ?? [];
   function submit(query: PromoteQuery) {
     if (locked) return;
-    if (listViewport.current) listViewport.current.scrollTop = 0;
+    if (listViewportNode.current) listViewportNode.current.scrollTop = 0;
     store.set(channelPositionsAtom, {
       ...store.get(channelPositionsAtom),
       [`${user}:${queryKey(query)}`]: 0,

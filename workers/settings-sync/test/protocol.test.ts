@@ -25,17 +25,20 @@ const fixture = JSON.parse(
     expectedCode: string | null;
     expected?: Json;
     deletedKeys?: string[];
+    baseRevision?: number;
   }[];
 };
 assert.equal(fixture.demo, true);
 for (const c of fixture.cases) {
   test(`protocol shared fixture: ${c.name}`, () => {
-    const before = JSON.stringify(fixture.base);
+    const base = structuredClone(fixture.base) as Record<string, Json>;
+    if (c.baseRevision !== undefined) base.revision = c.baseRevision;
+    const before = JSON.stringify(base);
     try {
       const result = validateDocument(
         new TextEncoder().encode(c.raw ?? JSON.stringify(c.input)),
         c.kind,
-        fixture.base,
+        base,
         c.deletedKeys,
       );
       assert.equal(c.expectedCode, null);
@@ -49,7 +52,7 @@ for (const c of fixture.cases) {
       assert.equal(error.message.includes("DEMO-ONLY"), false);
     }
     assert.equal(
-      JSON.stringify(fixture.base),
+      JSON.stringify(base),
       before,
       "失败或预演均不得修改调用方快照",
     );

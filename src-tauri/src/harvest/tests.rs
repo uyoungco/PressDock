@@ -398,3 +398,183 @@ async fn harvest_pagination_snapshot_survives_restart_and_uses_its_bound_model()
     let job = db.harvest_job(&off, 1).await.unwrap();
     assert!(!job.options.processing.ai_auto_paginate && job.options.pagination_snapshot.is_none());
 }
+
+#[tokio::test]
+async fn startup_cleanup_gate_blocks_enqueue_until_expired_jobs_are_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("harvest-cleanup-race.db"))
+        .await
+        .unwrap();
+    let mut settings = db.harvest_settings().await.unwrap();
+    settings.retention_days = Some(1);
+    db.harvest_save_settings(&settings).await.unwrap();
+
+    // 插入一条已过期的同链接历史成功任务。
+    let expired_id = uuid::Uuid::new_v4().to_string();
+    let url = "https://baijiahao.baidu.com/s?id=expired-race-1";
+    let (expired, _) = db
+        .harvest_enqueue(
+            1,
+            &EnqueueRequest {
+                id: expired_id.clone(),
+                url: url.into(),
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE harvest_jobs SET status='succeeded',collection_date='2020-01-01' WHERE id=?",
+    )
+    .bind(&expired.id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let service = std::sync::Arc::new(HarvestService::new_pending_cleanup(None));
+
+    let wait_service = service.clone();
+    let db_clone = db.clone();
+    let new_id = uuid::Uuid::new_v4().to_string();
+    let new_id_clone = new_id.clone();
+    let enqueue_task = tokio::spawn(async move {
+        wait_service.wait_cleanup().await;
+        db_clone
+            .harvest_enqueue(
+                1,
+                &EnqueueRequest {
+                    id: new_id_clone,
+                    url: url.into(),
+                },
+            )
+            .await
+            .unwrap()
+    });
+
+    // 清理未完成前，入队必须阻塞等待。
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert!(!enqueue_task.is_finished());
+
+    // 执行启动清理并放行门控。
+    db.harvest_cleanup().await.unwrap();
+    service.cleanup_done.send_replace(true);
+
+    let (created, _) = tokio::time::timeout(std::time::Duration::from_secs(2), enqueue_task)
+        .await
+        .unwrap()
+        .unwrap();
+    // 过期旧记录已被删除，本次拿到的是全新入队任务且真实存在于数据库中。
+    assert_eq!(created.id, new_id);
+    assert_ne!(created.id, expired_id);
+    assert_eq!(db.harvest_view(&created.id, 1).await.unwrap().id, new_id);
+}
+
+#[tokio::test]
+async fn waiting_action_rechecks_session_after_cleanup_without_mutating_old_account_job() {
+    let (cms, _server) = crate::cms::ipc_service().await;
+    let cms = std::sync::Arc::new(cms);
+    let (user, generation) = cms.harvest_identity().await.unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("harvest-session-gate.db"))
+        .await
+        .unwrap();
+    let job_id = uuid::Uuid::new_v4().to_string();
+    db.harvest_enqueue(
+        user,
+        &EnqueueRequest {
+            id: job_id.clone(),
+            url: "https://baijiahao.baidu.com/s?id=session-switch-1".into(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let service = std::sync::Arc::new(HarvestService::new_pending_cleanup(None));
+
+    let wait_service = service.clone();
+    let wait_cms = cms.clone();
+    let db_clone = db.clone();
+    let job_id_clone = job_id.clone();
+    let action_task = tokio::spawn(async move {
+        wait_service
+            .wait_cleanup_for_session(&wait_cms, generation)
+            .await?;
+        db_clone.harvest_cancel(&job_id_clone, user).await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(!action_task.is_finished());
+
+    // 在等待启动清理期间退出/切换账号，清理放行后必须返回 SESSION_CHANGED 且不修改旧账号任务。
+    let _ = cms.logout().await;
+    service.cleanup_done.send_replace(true);
+
+    let err = tokio::time::timeout(std::time::Duration::from_secs(2), action_task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(err.code, "SESSION_CHANGED");
+    assert!(db.harvest_view(&job_id, user).await.unwrap().status == Status::Queued);
+}
+
+#[tokio::test]
+async fn atomic_session_write_prevents_logout_between_check_and_sqlite_commit() {
+    let (cms, _server) = crate::cms::ipc_service().await;
+    let cms = std::sync::Arc::new(cms);
+    let (user, generation) = cms.harvest_identity().await.unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("harvest-atomic-write.db"))
+        .await
+        .unwrap();
+    let job_id = uuid::Uuid::new_v4().to_string();
+    db.harvest_enqueue(
+        user,
+        &EnqueueRequest {
+            id: job_id.clone(),
+            url: "https://baijiahao.baidu.com/s?id=atomic-commit-1".into(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let started = std::sync::Arc::new(tokio::sync::Notify::new());
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+
+    let cms_write = cms.clone();
+    let db_write = db.clone();
+    let job_id_write = job_id.clone();
+    let started_write = started.clone();
+    let release_write = release.clone();
+    let write_task = tokio::spawn(async move {
+        cms_write
+            .run_async_if_generation(generation, || async move {
+                started_write.notify_one();
+                release_write.notified().await;
+                db_write.harvest_cancel(&job_id_write, user).await
+            })
+            .await
+    });
+
+    // 等写操作进入会话锁后发起登出：登出必须等待当前原子写提交完成，不会在提交中途切走会话。
+    started.notified().await;
+    let cms_logout = cms.clone();
+    let logout_task = tokio::spawn(async move { cms_logout.logout().await });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(!logout_task.is_finished());
+
+    release.notify_one();
+    let write_result = write_task.await.unwrap();
+    assert!(write_result.is_ok() && write_result.unwrap().is_ok());
+    logout_task.await.unwrap();
+    assert!(db.harvest_view(&job_id, user).await.unwrap().status == Status::Cancelled);
+
+    // 登出后同一旧 generation 再尝试写入，必须在会话锁内直接拒绝且不改动数据库。
+    let err = cms
+        .run_async_if_generation(generation, || db.harvest_delete(&job_id, user))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "SESSION_CHANGED");
+    assert!(db.harvest_view(&job_id, user).await.is_ok());
+}

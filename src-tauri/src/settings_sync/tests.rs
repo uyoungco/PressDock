@@ -8,6 +8,7 @@ fn fixtures() -> Value {
 fn client_validates_all_shared_server_fixtures() {
     let f = fixtures();
     assert_eq!(f["demo"], true);
+    let mut failures = Vec::new();
     for c in f["cases"].as_array().unwrap() {
         let raw = c["raw"]
             .as_str()
@@ -17,15 +18,29 @@ fn client_validates_all_shared_server_fixtures() {
         let kind: DocumentKind = serde_json::from_value(c["kind"].clone()).unwrap();
         let deleted: Vec<String> =
             serde_json::from_value(c["deletedKeys"].clone()).unwrap_or_default();
-        let before = f["base"].clone();
-        let result = validate_document(&raw, kind, Some(&f["base"]), &deleted);
-        let code = result.as_ref().err().map(|e| e.code);
-        assert_eq!(code, c["expectedCode"].as_str(), "{}", c["name"]);
-        if let Some(expected) = c.get("expected") {
-            assert_eq!(result.unwrap(), *expected, "{}", c["name"]);
+        let mut base = f["base"].clone();
+        if let Some(revision) = c.get("baseRevision") {
+            base["revision"] = revision.clone();
         }
-        assert_eq!(before, f["base"]);
+        let before = base.clone();
+        let result = validate_document(&raw, kind, Some(&base), &deleted);
+        let code = result.as_ref().err().map(|e| e.code);
+        if code != c["expectedCode"].as_str() {
+            failures.push(format!(
+                "{}: expected {}, got {:?}",
+                c["name"], c["expectedCode"], code
+            ));
+        }
+        if c.get("expected")
+            .is_some_and(|expected| result.as_ref().ok() != Some(expected))
+        {
+            failures.push(format!("{}: unexpected snapshot", c["name"]));
+        }
+        if before != base {
+            failures.push(format!("{}: input snapshot changed", c["name"]));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

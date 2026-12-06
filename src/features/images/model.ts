@@ -36,23 +36,19 @@ export interface ImageProcessorProps {
   confirmationHint?: string;
   errorMessage?: string;
 }
-const base64Schema = z
-  .string()
-  .min(1)
-  .max(4 * Math.ceil(MAX_IMAGE_SIZE / 3));
-export const imageInputSchema = z.object({
-  dataBase64: base64Schema,
-  mimeType: z.string().max(100),
-});
-export const imageInspectionSchema = imageSizeSchema.safeExtend({
+export const imageInspectionMetaSchema = imageSizeSchema.safeExtend({
   format: imageFormatSchema,
   byteSize: z.number().int().positive().max(MAX_IMAGE_SIZE),
-  previewBase64: base64Schema,
+  previewMimeType: z.enum(["image/webp", "image/png", "image/jpeg"]),
+  sourceId: z.uuid().optional(),
 });
-export type ImageInspection = z.infer<typeof imageInspectionSchema>;
-export const imageProcessSchema = z.object({
+export type ImageInspection = z.infer<typeof imageInspectionMetaSchema> & {
+  previewBytes: Uint8Array<ArrayBuffer>;
+};
+export const imageProcessMetaSchema = z.object({
   jobId: z.uuid(),
-  input: imageInputSchema,
+  sourceId: z.uuid().optional(),
+  mimeType: z.string().max(100).optional(),
   crop: z
     .object({
       x: z.number().min(0).max(1),
@@ -70,19 +66,22 @@ export const imageProcessSchema = z.object({
   maxBytes: z.number().int().positive().max(MAX_IMAGE_SIZE).optional(),
   quality: z.number().int().min(60).max(100),
 });
+export type ImageProcessMeta = z.infer<typeof imageProcessMetaSchema>;
 export type ImageProcessOptions = Omit<
-  z.infer<typeof imageProcessSchema>,
-  "jobId" | "input"
+  ImageProcessMeta,
+  "jobId" | "sourceId" | "mimeType"
 >;
-export const imageOutputSchema = imageSizeSchema.safeExtend({
+export const imageOutputMetaSchema = imageSizeSchema.safeExtend({
   format: imageFormatSchema,
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   byteSize: z.number().int().positive().max(MAX_IMAGE_SIZE),
-  dataBase64: base64Schema,
   quality: z.number().int().min(60).max(100).nullable(),
   lossy: z.boolean(),
+  sourceId: z.uuid().optional(),
 });
-export type ImageOutput = z.infer<typeof imageOutputSchema>;
+export type ImageOutput = z.infer<typeof imageOutputMetaSchema> & {
+  dataBytes: Uint8Array<ArrayBuffer>;
+};
 export const IMAGE_MIMES: Record<ImageFormat, string> = {
   jpeg: "image/jpeg",
   png: "image/png",

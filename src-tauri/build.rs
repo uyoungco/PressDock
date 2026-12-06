@@ -71,6 +71,7 @@ fn main() {
                 "image_inspect",
                 "image_process",
                 "image_cancel",
+                "image_release",
                 "image_export",
                 "list_channel_image_presets",
                 "save_channel_image_presets",

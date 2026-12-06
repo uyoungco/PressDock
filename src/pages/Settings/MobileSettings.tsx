@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useState,
@@ -15,6 +16,7 @@ import {
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
@@ -22,10 +24,12 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { HarvestSettings } from "@/features/import/HarvestSettings";
-import { ImagePresetSettings } from "@/features/image-presets/ImagePresetSettings";
-import { ModelSettings } from "@/features/ai/ModelSettings";
-import { TemplateSettings } from "@/features/ai/TemplateSettings";
+import {
+  HarvestSettings,
+  ImagePresetSettings,
+  ModelSettings,
+  TemplateSettings,
+} from "./lazy-sections";
 import { MobileSettingsContext } from "@/features/settings/mobile-state";
 import {
   GeneralSettings,
@@ -36,6 +40,10 @@ import {
 import { settingsModules as modules } from "@/features/settings/modules";
 import { ConfigSyncStatus } from "@/features/settings-sync/ConfigBoundary";
 import { useSettingsActivity } from "@/features/settings-sync/activity";
+const mobileSettingsFallback = (
+  <Skeleton aria-label="正在加载设置模块" className="h-64 w-full" />
+);
+
 type State = {
   settingsEditor?: NonNullable<
     ContextType<typeof MobileSettingsContext>
@@ -121,8 +129,11 @@ export default function MobileSettings({
       );
   };
   useEffect(() => {
-    // Shell 处理浮层后，把设置自己的返回层级交给当前可见的页面。
-    const handle = () => back();
+    // Shell 处理浮层后，把设置自己的返回层级交给当前可见的页面；preventDefault 通知外层已接管。
+    const handle = (event: Event) => {
+      event.preventDefault();
+      back();
+    };
     window.addEventListener("pressdock-settings-back", handle);
     return () => window.removeEventListener("pressdock-settings-back", handle);
   });
@@ -208,7 +219,9 @@ export default function MobileSettings({
             data-active={tab === id}
           >
             {id === "image-presets" ? (
-              <ImagePresetSettings />
+              <Suspense fallback={mobileSettingsFallback}>
+                <ImagePresetSettings />
+              </Suspense>
             ) : (
               <ScrollArea
                 className="flex-1"
@@ -221,15 +234,17 @@ export default function MobileSettings({
                   />
                 )}
                 {id === "harvest" && (
-                  <HarvestSettings
-                    active={tab === id}
-                    onConfigurePagination={() =>
-                      go("ai-templates", "pagination")
-                    }
-                    onConfigureOrganization={() =>
-                      go("ai-templates", "bodyOrganization")
-                    }
-                  />
+                  <Suspense fallback={mobileSettingsFallback}>
+                    <HarvestSettings
+                      active={tab === id}
+                      onConfigurePagination={() =>
+                        go("ai-templates", "pagination")
+                      }
+                      onConfigureOrganization={() =>
+                        go("ai-templates", "bodyOrganization")
+                      }
+                    />
+                  </Suspense>
                 )}
                 {id === "services" && (
                   <ServiceConnections
@@ -238,9 +253,15 @@ export default function MobileSettings({
                     session={session}
                   />
                 )}
-                {id === "ai-models" && <ModelSettings active={tab === id} />}
+                {id === "ai-models" && (
+                  <Suspense fallback={mobileSettingsFallback}>
+                    <ModelSettings active={tab === id} />
+                  </Suspense>
+                )}
                 {id === "ai-templates" && (
-                  <TemplateSettings active={tab === id} />
+                  <Suspense fallback={mobileSettingsFallback}>
+                    <TemplateSettings active={tab === id} />
+                  </Suspense>
                 )}
                 {id === "about" && <AboutApplication info={info} />}
               </ScrollArea>

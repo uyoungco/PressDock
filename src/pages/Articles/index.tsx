@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { isAndroid, isDemo } from "@/lib/platform";
-import MobileArticles from "./MobileArticles";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -49,6 +48,8 @@ import {
   type CmsArticleQuery,
 } from "@/types/cms-article";
 
+const MobileArticles = lazy(() => import("./MobileArticles"));
+
 export default function Articles({ view }: { view: ArticleView }) {
   const [params] = useSearchParams();
   const remembered = useAtomValue(articleFiltersAtom)[view];
@@ -74,7 +75,11 @@ export default function Articles({ view }: { view: ArticleView }) {
     );
   // 切换类别时重新挂载，避免表单、请求结果和分页在不同审核级别间串用。
   return isAndroid() ? (
-    <MobileArticles key={view} view={view} />
+    <Suspense
+      fallback={<Skeleton aria-label="正在加载文章" className="h-64 w-full" />}
+    >
+      <MobileArticles key={view} view={view} />
+    </Suspense>
   ) : (
     <ArticleResults key={view} view={view} />
   );

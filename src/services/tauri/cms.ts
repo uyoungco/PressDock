@@ -5,7 +5,7 @@ import {
   logoutResultSchema,
   promotePageSchema,
   promoteQuerySchema,
-  promoteImageSchema,
+  promoteImageMetaSchema,
   type LoginInput,
   type PromoteQuery,
   type PromoteInput,
@@ -18,7 +18,8 @@ import {
   uploadRequestSchema,
 } from "@/types/cms";
 import { z } from "zod";
-import { invokeCommand } from "./client";
+import { invokeBinaryCommand, invokeCommand, ServiceError } from "./client";
+import { unpackBinaryFrame } from "./images";
 
 export const cmsIpc = {
   login: (request: LoginInput) =>
@@ -35,7 +36,12 @@ export const cmsIpc = {
       query: promoteQuerySchema.parse(query),
     }),
   image: (url: string) =>
-    invokeCommand("cms_load_promote_image", promoteImageSchema, { url }),
+    invokeBinaryCommand("cms_load_promote_image", { url }, (buffer) => {
+      const { meta, bytes } = unpackBinaryFrame(buffer, promoteImageMetaSchema);
+      if (bytes.byteLength !== meta.byteSize)
+        throw new ServiceError("IPC_ERROR", "图片数据不完整，请重试");
+      return { ...meta, bytes };
+    }),
   get: (id: number) =>
     invokeCommand("cms_get_promote_data", promoteRecordSchema, {
       id: z.number().int().positive().safe().parse(id),

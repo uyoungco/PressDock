@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-image-release"
+description = "Enables the image_release command without any pre-configured scope."
+commands.allow = ["image_release"]
+
+[[permission]]
+identifier = "deny-image-release"
+description = "Denies the image_release command without any pre-configured scope."
+commands.deny = ["image_release"]

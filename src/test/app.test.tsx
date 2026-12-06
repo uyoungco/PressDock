@@ -180,7 +180,7 @@ describe("工作区", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(7);
     expect(general).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
-    expect(screen.getByLabelText("预设渠道")).not.toBeVisible();
+    expect(screen.queryByLabelText("预设渠道")).not.toBeInTheDocument();
     await user.click(general);
     await user.tab();
     expect(screen.getByRole("tabpanel", { name: "常规设置" })).toHaveFocus();
@@ -210,9 +210,14 @@ describe("工作区", () => {
       );
       expect(screen.getByRole("tabpanel", { name })).toBeVisible();
       expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+      if (name === "图片预设") {
+        // 等待懒加载的图片预设面板完成挂载，再切回常规设置验证隐藏保持。
+        await screen.findByLabelText("预设渠道");
+      }
     }
     await user.keyboard("{Home}");
     expect(general).toHaveFocus();
+    expect(screen.getByLabelText("预设渠道")).not.toBeVisible();
     await user.keyboard("{End}");
     expect(screen.getByRole("tab", { name: "关于应用" })).toHaveFocus();
     expect(systemService.getAppInfo).toHaveBeenCalledTimes(1);
@@ -246,7 +251,7 @@ describe("工作区", () => {
       </AppProviders>,
     );
     await user.click(await screen.findByRole("tab", { name: "图片预设" }));
-    await chooseOption(screen.getByLabelText("预设渠道"), "B");
+    await chooseOption(await screen.findByLabelText("预设渠道"), "B");
     await chooseOption(screen.getByLabelText("预设子渠道"), "轮播图");
     await chooseOption(screen.getByLabelText("复制来源"), "A / 轮播图");
     fireEvent.change(screen.getByLabelText("主图 体积上限（KiB）"), {

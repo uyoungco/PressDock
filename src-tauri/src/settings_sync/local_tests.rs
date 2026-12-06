@@ -3,6 +3,7 @@ use crate::{
     ai::{AiError, credentials::AiVault},
     database::Database,
 };
+use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},

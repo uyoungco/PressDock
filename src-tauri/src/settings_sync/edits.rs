@@ -289,19 +289,25 @@ impl SettingsSync {
         after.harvest = rules(&r);
         let changes = local::diff(&before, &after)?;
         // 即使只保存本机偏好，也合并当前有效的共享值，避免旧表单回写未编辑字段。
-        let actual = local::export(db).await?;
-        let snapshot = json!({"schemaVersion":2,"revision":1,"config":actual});
+        let snapshot = Snapshot {
+            schema_version: 2,
+            revision: 1,
+            config: local::export(db).await?,
+        };
         let merged = if changes.is_empty() {
             snapshot
         } else {
-            validate_operation(
-                &json!({"schemaVersion":2,"operationId":uuid::Uuid::new_v4().to_string(),"deviceId":uuid::Uuid::new_v4().to_string(),"sequence":1,"changes":changes}),
-                &snapshot,
-                &[],
-            )?
+            Operation {
+                schema_version: 2,
+                operation_id: uuid::Uuid::new_v4().to_string(),
+                device_id: uuid::Uuid::new_v4().to_string(),
+                sequence: 1,
+                changes: changes.clone(),
+            }
+            .apply(snapshot, &[])?
         };
         let mut local = r;
-        let shared: HarvestRules = serde_json::from_value(merged["config"]["harvest"].clone())?;
+        let shared = merged.config.harvest;
         local.options.auto_classify = shared.auto_classify;
         local.options.auto_tags = shared.auto_tags;
         local.options.auto_summary = shared.auto_summary;

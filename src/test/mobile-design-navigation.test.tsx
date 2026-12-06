@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, Outlet, RouterProvider } from "react-router-dom";
 import { Provider } from "jotai";
+import { useAndroidShell } from "@/app/android-shell";
 import { TopBar } from "@/components/layout/TopBar";
 import { AccountControls } from "@/components/layout/AccountControls";
 import { authService } from "@/features/auth/service";
@@ -68,4 +69,43 @@ it("导航中的退出保留 Android 草稿清理确认，取消不会退出", a
   );
   await userEvent.click(screen.getByRole("button", { name: "取消" }));
   expect(authService.logout).not.toHaveBeenCalled();
+});
+
+it("Android 设置页仍在懒加载未注册监听时，系统返回键仍可退回上一级", async () => {
+  function ShellHost() {
+    useAndroidShell();
+    return <Outlet />;
+  }
+  const router = createMemoryRouter(
+    [
+      {
+        element: <ShellHost />,
+        children: [
+          { path: "/settings", element: <div>设置加载中</div> },
+          { path: "/import", element: <div>素材导入</div> },
+          { path: "/channels", element: <div>渠道素材</div> },
+        ],
+      },
+    ],
+    { initialEntries: ["/settings?tab=ai-models&returnTo=import"] },
+  );
+  render(
+    <Provider>
+      <RouterProvider router={router} />
+    </Provider>,
+  );
+
+  // 分项页在未挂载设置监听时，首次返回先退回设置目录。
+  await act(async () => {
+    window.dispatchEvent(new Event("pressdock-back", { cancelable: true }));
+  });
+  expect(router.state.location.pathname).toBe("/settings");
+  expect(router.state.location.search).toBe("?returnTo=import");
+
+  // 设置目录页在未挂载监听时，再次返回退回 returnTo 指定的安全入口。
+  await act(async () => {
+    window.dispatchEvent(new Event("pressdock-back", { cancelable: true }));
+  });
+  expect(router.state.location.pathname).toBe("/import");
+  router.dispose();
 });

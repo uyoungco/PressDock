@@ -157,6 +157,7 @@ mod tests {
             .manage(cms)
             .manage(reopened.clone())
             .manage(DraftGate::default())
+            .manage(std::sync::Arc::new(crate::imaging::ImageJobs::default()))
             .manage(crate::harvest::HarvestService::new(None))
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -170,9 +171,15 @@ mod tests {
                 .await
                 .is_err()
         );
-        super::super::cms_logout(app.state(), app.state(), app.state(), app.state())
-            .await
-            .unwrap_or_else(|_| panic!("草稿测试操作失败"));
+        super::super::cms_logout(
+            app.state(),
+            app.state(),
+            app.state(),
+            app.state(),
+            app.state(),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("草稿测试操作失败"));
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channel_edit_drafts")
             .fetch_one(&reopened.pool)
             .await

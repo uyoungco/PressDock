@@ -53,6 +53,7 @@
     "allow-image-inspect",
     "allow-image-process",
     "allow-image-cancel",
+    "allow-image-release",
     "allow-image-export",
     "allow-list-channel-image-presets",
     "allow-save-channel-image-presets",

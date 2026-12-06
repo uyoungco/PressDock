@@ -6046,6 +6046,149 @@
         }
       },
       "expectedCode": "VALIDATION_FAILED"
+    },
+    {
+      "name": "reject non-object patch",
+      "kind": "operation",
+      "input": {
+        "schemaVersion": 2,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "changes": [null]
+      },
+      "expectedCode": "VALIDATION_FAILED"
+    },
+    {
+      "name": "reject non-object patch target",
+      "kind": "operation",
+      "input": {
+        "schemaVersion": 2,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "changes": [
+          {
+            "type": "set",
+            "target": [],
+            "field": "displayName",
+            "value": "演示新名称"
+          }
+        ]
+      },
+      "expectedCode": "VALIDATION_FAILED"
+    },
+    {
+      "name": "reject omitted value for nullable patch field",
+      "kind": "operation",
+      "input": {
+        "schemaVersion": 2,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "changes": [
+          {
+            "type": "set",
+            "field": "contextWindow",
+            "target": {
+              "entity": "model",
+              "id": "demo-model"
+            }
+          }
+        ]
+      },
+      "expectedCode": "VALIDATION_FAILED"
+    },
+    {
+      "name": "reject non-whitelisted nested compatibility field",
+      "kind": "operation",
+      "input": {
+        "schemaVersion": 2,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "changes": [
+          {
+            "type": "set",
+            "target": {
+              "entity": "provider",
+              "id": "demo-provider"
+            },
+            "field": "compatibility.apiKey",
+            "value": "DEMO-ONLY"
+          }
+        ]
+      },
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "name": "reject patch when revision has reached safe integer limit",
+      "kind": "operation",
+      "input": {
+        "schemaVersion": 2,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "changes": [
+          {
+            "type": "set",
+            "target": {
+              "entity": "model",
+              "id": "demo-model"
+            },
+            "field": "displayName",
+            "value": "演示新名称"
+          }
+        ]
+      },
+      "baseRevision": 9007199254740991,
+      "expectedCode": "VALIDATION_FAILED"
+    },
+    {
+      "name": "reject array form of structured patch value",
+      "kind": "operation",
+      "input": {
+        "schemaVersion": 2,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "changes": [
+          {
+            "type": "set",
+            "target": {
+              "entity": "imagePreset",
+              "channel": "演示/渠道",
+              "subChannel": "演示~子渠道",
+              "field": "titlePic"
+            },
+            "field": "size",
+            "value": [280, 124]
+          }
+        ]
+      },
+      "expectedCode": "VALIDATION_FAILED"
+    },
+    {
+      "name": "reject extra key on singleton patch target",
+      "kind": "operation",
+      "input": {
+        "schemaVersion": 2,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "changes": [
+          {
+            "type": "set",
+            "target": {
+              "entity": "harvest",
+              "id": "DEMO-ONLY"
+            },
+            "field": "autoClassify",
+            "value": true
+          }
+        ]
+      },
+      "expectedCode": "VALIDATION_FAILED"
     }
   ]
 }

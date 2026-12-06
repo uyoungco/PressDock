@@ -19,7 +19,13 @@ fn invoke(
             cmd: command.into(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
-            url: "http://tauri.localhost".parse().unwrap(),
+            url: if cfg!(target_os = "windows") {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
             body: InvokeBody::Json(body),
             headers: Default::default(),
             invoke_key: tauri::test::INVOKE_KEY.into(),
@@ -237,7 +243,7 @@ fn article_review_commands_use_real_main_window_acl() {
             crate::commands::cms_review_article,
             crate::commands::cms_review_articles
         ])
-        .build(tauri::generate_context!())
+        .build(crate::app_context())
         .unwrap();
     let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
@@ -276,7 +282,7 @@ fn check_webview_ipc(protocol: Protocol) {
             crate::commands::ai_cancel
         ])
         // 必须读取真实构建生成的权限，不能使用不含 ACL 的 mock_context。
-        .build(tauri::generate_context!())
+        .build(crate::app_context())
         .unwrap();
     let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
@@ -347,7 +353,7 @@ fn pagination_native_desktop_fixture() {
             .mount(&cms_server)
             .await;
     });
-    let mut context = tauri::generate_context!();
+    let mut context = crate::app_context();
     context.config_mut().identifier = "com.example.pressdock.pagination-ipc-demo".into();
     let cancellations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = cancellations.clone();
@@ -555,7 +561,7 @@ fn harvest_native_desktop_fixture() {
             .unwrap();
         sqlx::query("UPDATE sync_state SET active_generation='demo-native',last_observed_revision=1 WHERE id=1").execute(&saved_db.pool).await.unwrap();
     });
-    let mut context = tauri::generate_context!();
+    let mut context = crate::app_context();
     context.config_mut().identifier = "com.example.pressdock.harvest-pagination-demo".into();
     let handler: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![

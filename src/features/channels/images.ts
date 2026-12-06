@@ -124,13 +124,9 @@ export class PromoteImageCache {
             if (epoch !== this.epoch) throw changed();
             const payload = promoteImageSchema.parse(await this.load(url));
             if (epoch !== this.epoch) throw changed();
-            const raw = atob(payload.dataBase64);
-            if (raw.length !== payload.byteSize)
+            if (payload.bytes.byteLength !== payload.byteSize)
               throw new Error("图片数据不完整，请重试");
-            const bytes = Uint8Array.from(raw, (character) =>
-              character.charCodeAt(0),
-            );
-            const blob = new Blob([bytes], { type: payload.mimeType });
+            const blob = new Blob([payload.bytes], { type: payload.mimeType });
             const size = await this.dimensions(blob, job.controller.signal);
             if (epoch !== this.epoch) throw changed();
             const entry: Entry = {

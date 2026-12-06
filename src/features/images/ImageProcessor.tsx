@@ -1,7 +1,7 @@
 import { isAndroid } from "@/lib/platform";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import ReactCrop, { type PercentCrop } from "react-image-crop";
+import ReactCrop from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import {
   Check,
@@ -25,16 +25,12 @@ import {
 } from "@/components/ui/select";
 import { onClientInvalidated } from "@/services/tauri/client";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import {
-  CompactImageEditor,
-  type EditableImageSettings,
-} from "./CompactImageEditor";
+import { CompactImageEditor } from "./CompactImageEditor";
+import { useImageProcessing } from "./use-image-processing";
 import { ImageCanvas } from "./ImageCanvas";
-import { blobFromBase64, imageService } from "./service";
+import { imageService } from "./service";
 import {
-  MAX_IMAGE_SIZE,
   imagePresetSchema,
-  imageSizeSchema,
   imageSizeLabel,
   type ImageFormat,
   type ImageInspection,
@@ -60,20 +56,6 @@ function useBlobUrl(blob: Blob | null) {
   return entry?.blob === blob ? entry.url : undefined;
 }
 
-function initialCrop(
-  width: number,
-  height: number,
-  aspect?: number,
-): PercentCrop {
-  let w = 100,
-    h = 100;
-  if (aspect) {
-    if (width / height > aspect) w = ((height * aspect) / width) * 100;
-    else h = (width / aspect / height) * 100;
-  }
-  return { unit: "%", x: (100 - w) / 2, y: (100 - h) / 2, width: w, height: h };
-}
-
 type Loaded = {
   image: Blob;
   key: string;
@@ -96,9 +78,15 @@ export function ImageProcessor({
   const inspection = useRef<AbortController | null>(null);
   function cancel() {
     inspection.current?.abort();
+    imageService.release?.(image);
     setLoaded({ image, key, error: "图片处理已取消" });
     onCancel();
   }
+  useEffect(() => {
+    return () => {
+      imageService.release?.(image);
+    };
+  }, [image]);
   useEffect(() => {
     const controller = new AbortController();
     inspection.current = controller;
@@ -194,49 +182,31 @@ function ProcessorEditor({
   const compact = presentation === "dialog";
   const instanceId = useId();
   const preview = useMemo(
-    () => blobFromBase64(info.previewBase64, "image/png"),
-    [info.previewBase64],
+    () => new Blob([info.previewBytes], { type: info.previewMimeType }),
+    [info.previewBytes, info.previewMimeType],
   );
   const originalUrl = useBlobUrl(preview);
-  const [format, setFormat] = useState<ImageFormat>(
-    preset.format ?? info.format,
-  );
-  const [width, setWidth] = useState(String(preset.size?.width ?? info.width));
-  const [height, setHeight] = useState(
-    String(preset.size?.height ?? info.height),
-  );
-  const [resize, setResize] = useState(Boolean(preset.size));
-  const [cropping, setCropping] = useState(Boolean(preset.size));
-  const [crop, setCrop] = useState<PercentCrop>(() =>
-    initialCrop(
-      info.width,
-      info.height,
-      preset.size ? preset.size.width / preset.size.height : undefined,
-    ),
-  );
-  const [maxKiB, setMaxKiB] = useState(
-    preset.maxBytes === undefined ? "" : String(preset.maxBytes / 1024),
-  );
-  const [quality, setQuality] = useState(90);
-  const [processed, setProcessed] = useState<Awaited<
-    ReturnType<typeof imageService.process>
-  > | null>(null);
-  const [resultView, setResultView] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [zoom, setZoom] = useState<number | null>(null);
-  const operation = useRef<AbortController | null>(null);
-  const version = useRef(0);
+  const {
+    settings,
+    crop,
+    zoom,
+    processed,
+    busy,
+    error,
+    resultView,
+    changeDimension,
+    changeSettings,
+    changeCrop,
+    process,
+    reset,
+    invalidate,
+    setZoom,
+    showResult,
+  } = useImageProcessing(image, info, preset);
+  const { format, width, height, resize, cropping, maxKiB, quality } = settings;
   const viewport = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState({ width: 700, height: 480 });
   const resultUrl = useBlobUrl(processed?.result.file ?? null);
-  useEffect(
-    () => () => {
-      version.current += 1;
-      operation.current?.abort();
-    },
-    [],
-  );
   useEffect(() => {
     const node = viewport.current;
     if (!node) return;
@@ -261,130 +231,6 @@ function ProcessorEditor({
     resize && Number(width) > 0 && Number(height) > 0
       ? Number(width) / Number(height)
       : undefined;
-  function invalidate() {
-    version.current += 1;
-    operation.current?.abort();
-    operation.current = null;
-    setProcessed(null);
-    setResultView(false);
-    setBusy(false);
-    setError(null);
-  }
-  function reset() {
-    invalidate();
-    setFormat(preset.format ?? info.format);
-    setWidth(String(preset.size?.width ?? info.width));
-    setHeight(String(preset.size?.height ?? info.height));
-    setResize(Boolean(preset.size));
-    setCropping(Boolean(preset.size));
-    setCrop(
-      initialCrop(
-        info.width,
-        info.height,
-        preset.size ? preset.size.width / preset.size.height : undefined,
-      ),
-    );
-    setMaxKiB(
-      preset.maxBytes === undefined ? "" : String(preset.maxBytes / 1024),
-    );
-    setQuality(90);
-    setZoom(null);
-  }
-  function changeDimension(axis: "width" | "height", value: string) {
-    invalidate();
-    if (axis === "width") setWidth(value);
-    else setHeight(value);
-    const w = Number(axis === "width" ? value : width),
-      h = Number(axis === "height" ? value : height);
-    if (w > 0 && h > 0) setCrop(initialCrop(info.width, info.height, w / h));
-  }
-  function changeSettings(change: Partial<EditableImageSettings>) {
-    invalidate();
-    if (change.format !== undefined) setFormat(change.format);
-    if (change.maxKiB !== undefined) setMaxKiB(change.maxKiB);
-    if (change.quality !== undefined) setQuality(change.quality);
-    if (change.width !== undefined) setWidth(change.width);
-    if (change.height !== undefined) setHeight(change.height);
-    if (change.resize !== undefined) {
-      setResize(change.resize);
-      if (change.resize) setCropping(true);
-    }
-    if (change.cropping !== undefined) {
-      setCropping(change.cropping);
-      setCrop(initialCrop(info.width, info.height));
-    }
-    if (
-      change.width !== undefined ||
-      change.height !== undefined ||
-      change.resize
-    ) {
-      const w = Number(change.width ?? width),
-        h = Number(change.height ?? height);
-      if (w > 0 && h > 0) setCrop(initialCrop(info.width, info.height, w / h));
-    }
-  }
-  async function process() {
-    if (operation.current) return;
-    setError(null);
-    const size = resize
-      ? { width: Number(width), height: Number(height) }
-      : undefined;
-    if (size && !imageSizeSchema.safeParse(size).success) {
-      setError("请输入有效的整数宽高：单边最多 16384 像素，总像素最多 2400 万");
-      return;
-    }
-    const maxBytes =
-      preset.maxBytes ??
-      (maxKiB.trim() === "" ? undefined : Math.round(Number(maxKiB) * 1024));
-    if (
-      maxBytes !== undefined &&
-      (!Number.isSafeInteger(maxBytes) ||
-        maxBytes <= 0 ||
-        maxBytes > MAX_IMAGE_SIZE)
-    ) {
-      setError("体积上限需大于零且不超过 20480 KiB");
-      return;
-    }
-    const selection = cropping ? crop : initialCrop(info.width, info.height);
-    const controller = new AbortController();
-    const current = ++version.current;
-    operation.current = controller;
-    setBusy(true);
-    setProcessed(null);
-    setResultView(false);
-    try {
-      const result = await imageService.process(
-        image,
-        {
-          crop: {
-            x: selection.x / 100,
-            y: selection.y / 100,
-            width: selection.width / 100,
-            height: selection.height / 100,
-          },
-          size,
-          format,
-          maxBytes,
-          quality,
-        },
-        preset,
-        controller.signal,
-      );
-      if (version.current === current && !controller.signal.aborted) {
-        setProcessed(result);
-        setResultView(true);
-        setZoom(null);
-      }
-    } catch (reason) {
-      if (version.current === current && !controller.signal.aborted)
-        setError(reason instanceof Error ? reason.message : "图片处理失败");
-    } finally {
-      if (version.current === current) {
-        setBusy(false);
-        operation.current = null;
-      }
-    }
-  }
   const upscaled =
     resize && Number(width) > info.width * (cropping ? crop.width / 100 : 1);
   const picture =
@@ -403,10 +249,7 @@ function ProcessorEditor({
         disabled={busy || !cropping}
         keepSelection
         ruleOfThirds
-        onChange={(_, percent) => {
-          invalidate();
-          setCrop(percent);
-        }}
+        onChange={(_, percent) => changeCrop(percent)}
         ariaLabels={{
           cropArea: "裁剪选区",
           nwDragHandle: "左上裁剪手柄",
@@ -462,8 +305,7 @@ function ProcessorEditor({
                 aria-label="图片预览模式"
                 onValueChange={(value) => {
                   if (value) {
-                    setResultView(value === "result");
-                    setZoom(null);
+                    showResult(value === "result");
                   }
                 }}
               >
@@ -564,8 +406,7 @@ function ProcessorEditor({
                 size="sm"
                 variant={resultView ? "ghost" : "secondary"}
                 onClick={() => {
-                  setResultView(false);
-                  setZoom(null);
+                  showResult(false);
                 }}
               >
                 原图 / 裁剪
@@ -575,8 +416,7 @@ function ProcessorEditor({
                 variant={resultView ? "secondary" : "ghost"}
                 disabled={!processed}
                 onClick={() => {
-                  setResultView(true);
-                  setZoom(null);
+                  showResult(true);
                 }}
               >
                 处理结果
@@ -661,8 +501,7 @@ function ProcessorEditor({
                 disabled={busy || Boolean(preset.format)}
                 onValueChange={(value) => {
                   if (value === null) return;
-                  invalidate();
-                  setFormat(value);
+                  changeSettings({ format: value });
                 }}
               >
                 <SelectTrigger
@@ -703,8 +542,7 @@ function ProcessorEditor({
                   value={maxKiB}
                   disabled={busy || preset.maxBytes !== undefined}
                   onChange={(e) => {
-                    invalidate();
-                    setMaxKiB(e.target.value);
+                    changeSettings({ maxKiB: e.target.value });
                   }}
                 />
                 <span className="text-xs text-muted-foreground">KiB</span>
@@ -724,18 +562,7 @@ function ProcessorEditor({
                   checked={resize}
                   disabled={busy || Boolean(preset.size)}
                   onChange={(e) => {
-                    invalidate();
-                    setResize(e.target.checked);
-                    if (e.target.checked) {
-                      setCropping(true);
-                      setCrop(
-                        initialCrop(
-                          info.width,
-                          info.height,
-                          Number(width) / Number(height),
-                        ),
-                      );
-                    }
+                    changeSettings({ resize: e.target.checked });
                   }}
                 />
                 指定输出宽高
@@ -790,9 +617,7 @@ function ProcessorEditor({
                   checked={cropping}
                   disabled={busy || resize}
                   onChange={(e) => {
-                    invalidate();
-                    setCropping(e.target.checked);
-                    setCrop(initialCrop(info.width, info.height));
+                    changeSettings({ cropping: e.target.checked });
                   }}
                 />
                 <Crop className="size-3.5" />
@@ -824,8 +649,7 @@ function ProcessorEditor({
                   value={quality}
                   disabled={busy}
                   onChange={(e) => {
-                    invalidate();
-                    setQuality(Number(e.target.value));
+                    changeSettings({ quality: Number(e.target.value) });
                   }}
                 />
                 <p className="text-xs text-muted-foreground">

@@ -121,16 +121,15 @@ async fn endpoint(app: &AppHandle, options: &Options) -> Result<String, HarvestE
             ));
         }
     } else {
-        let variables = regex::Regex::new(r"\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([^%]+)%")
-            .expect("固定环境变量表达式");
+        static VARIABLES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let variables = VARIABLES.get_or_init(|| {
+            regex::Regex::new(r"\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([^%]+)%")
+                .expect("固定环境变量表达式")
+        });
         let expanded = variables.replace_all(address, |captures: &regex::Captures<'_>| {
-            let key = captures
-                .iter()
-                .skip(1)
-                .flatten()
-                .next()
-                .expect("环境变量名称")
-                .as_str();
+            let Some(key) = captures.iter().skip(1).flatten().next().map(|m| m.as_str()) else {
+                return captures[0].to_string();
+            };
             std::env::var(key).unwrap_or_else(|_| captures[0].to_string())
         });
         if expanded == "~" {
@@ -184,9 +183,13 @@ struct PendingReply {
     id: u64,
     replies: Replies,
 }
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Drop for PendingReply {
     fn drop(&mut self) {
-        self.replies.lock().expect("CDP 响应锁").remove(&self.id);
+        lock_unpoisoned(&self.replies).remove(&self.id);
     }
 }
 pub(super) struct Client {
@@ -259,7 +262,7 @@ impl Client {
                                 let Ok(value) = serde_json::from_str::<Value>(&text) else { break; };
                                 if !value.is_object() { break; }
                                 if let Some(id) = value["id"].as_u64() {
-                                    let reply = pending.lock().expect("CDP 响应锁").remove(&id);
+                                    let reply = lock_unpoisoned(&pending).remove(&id);
                                     if let Some(reply) = reply { let _ = reply.send(value); }
                                 } else {
                                     events.send_if_modified(|state| {
@@ -295,7 +298,7 @@ impl Client {
                 }
             }
             events.send_modify(|state| state.connected = false);
-            pending.lock().expect("CDP 响应锁").clear();
+            lock_unpoisoned(&pending).clear();
         });
         let client = Arc::new(Self {
             commands,
@@ -317,7 +320,7 @@ impl Client {
     pub(super) fn close(&self) {
         self.reader.abort();
         self.state.send_modify(|state| state.connected = false);
-        self.replies.lock().expect("CDP 响应锁").clear();
+        lock_unpoisoned(&self.replies).clear();
     }
     fn ensure_open(&self) -> Result<(), HarvestError> {
         let state = self.state.borrow();
@@ -359,7 +362,7 @@ impl Client {
         self.ensure_open()?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.replies.lock().expect("CDP 响应锁").insert(id, tx);
+        lock_unpoisoned(&self.replies).insert(id, tx);
         let _pending = PendingReply {
             id,
             replies: self.replies.clone(),
@@ -515,9 +518,9 @@ impl Page {
                 aliases: Arc::new(Mutex::new(HashMap::new())),
             });
         }
-        let browser = cached.as_ref().expect("已连接的浏览器");
+        let browser = cached.as_ref().ok_or_else(disconnected)?;
         browser.client.clear_active();
-        *context.cdp_client.lock().expect("活动 CDP 连接锁") = Some(browser.client.clone());
+        *lock_unpoisoned(&context.cdp_client) = Some(browser.client.clone());
         Ok(Self {
             client: browser.client.clone(),
             aliases: browser.aliases.clone(),
@@ -533,7 +536,7 @@ impl Page {
         url: &url::Url,
     ) -> Result<(), HarvestError> {
         self.detach().await;
-        *context.cdp_target.lock().expect("活动 CDP 标签页锁") = None;
+        *lock_unpoisoned(&context.cdp_target) = None;
         let key = url_key(url.as_str());
         let mut tabs = self
             .client
@@ -543,7 +546,7 @@ impl Page {
             .filter(|tab| url_key(&tab.url) == key)
             .collect::<Vec<_>>();
         if tabs.is_empty() {
-            let alias = self.aliases.lock().expect("CDP 别名锁").get(&key).cloned();
+            let alias = lock_unpoisoned(&self.aliases).get(&key).cloned();
             if let Some((target, final_url)) = alias {
                 tabs = self
                     .client
@@ -553,7 +556,7 @@ impl Page {
                     .filter(|tab| tab.target_id == target && url_key(&tab.url) == final_url)
                     .collect();
                 if tabs.is_empty() {
-                    self.aliases.lock().expect("CDP 别名锁").remove(&key);
+                    lock_unpoisoned(&self.aliases).remove(&key);
                 }
             }
         }
@@ -585,7 +588,7 @@ impl Page {
                     .progress(app, Status::WaitingUser, Stage::Collecting)
                     .await?;
                 let target = tokio::select! {
-                    choice = selection.wait_for(|choice| choice.is_some()) => choice.map_err(|_| disconnected())?.clone().expect("已选择的标签页"),
+                    choice = selection.wait_for(|choice| choice.is_some()) => choice.map_err(|_| disconnected())?.clone().ok_or_else(disconnected)?,
                     error = self.client.closed() => return Err(error),
                 };
                 context.source_interaction.send_replace(None);
@@ -620,13 +623,13 @@ impl Page {
             target_id,
             session_id,
         };
-        *context.cdp_target.lock().expect("活动 CDP 标签页锁") = Some(active.clone());
+        *lock_unpoisoned(&context.cdp_target) = Some(active.clone());
         self.active = Some(active);
         self.requested = key;
         Ok(())
     }
     pub async fn snapshot(&self) -> Result<Snapshot, HarvestError> {
-        let active = self.active.as_ref().expect("已打开的采集标签页");
+        let active = self.active.as_ref().ok_or_else(disconnected)?;
         let mut value = self
             .client
             .call(
@@ -646,7 +649,7 @@ impl Page {
             .map_err(|_| HarvestError::new("HARVEST_CDP_DATA", "来源页面快照格式无效"))?;
         if !snapshot.html.is_empty() {
             source_url(&snapshot.url)?;
-            self.aliases.lock().expect("CDP 别名锁").insert(
+            lock_unpoisoned(&self.aliases).insert(
                 self.requested.clone(),
                 (active.target_id.clone(), url_key(&snapshot.url)),
             );
@@ -657,11 +660,7 @@ impl Page {
         self.client.ensure_open()
     }
     pub async fn show(&self) -> Result<(), HarvestError> {
-        self.active
-            .as_ref()
-            .expect("已打开的采集标签页")
-            .show()
-            .await
+        self.active.as_ref().ok_or_else(disconnected)?.show().await
     }
     pub async fn closed(&self) -> HarvestError {
         self.client.closed().await
@@ -718,10 +717,7 @@ pub(super) async fn select_tab(
         .iter()
         .find(|tab| tab.target_id == target_id)
         .ok_or_else(|| HarvestError::invalid("请选择当前任务的候选标签页"))?;
-    let client = context
-        .cdp_client
-        .lock()
-        .expect("活动 CDP 连接锁")
+    let client = lock_unpoisoned(&context.cdp_client)
         .clone()
         .ok_or_else(disconnected)?;
     let current = client.tabs().await?;

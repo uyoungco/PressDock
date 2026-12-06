@@ -1,47 +1,120 @@
 use crate::{
     cms::CmsService,
     error::CommandError,
-    imaging::{self, Format, ImageJobs, Input, Inspection, Output, ProcessRequest},
+    imaging::{self, ExportMeta, Format, ImageJobs, InspectMeta, ProcessMeta},
 };
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{
+    State,
+    ipc::{InvokeBody, Request, Response},
+};
 use tauri_plugin_dialog::DialogExt;
+
+fn decode_request_meta<'a, T: DeserializeOwned>(
+    request: &'a Request<'a>,
+) -> Result<imaging::RawImageRequest<'a, T>, CommandError> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(imaging::decode_frame_request::<T>(bytes.as_slice())?),
+        InvokeBody::Json(value) => Ok(imaging::decode_json_meta::<T>(value)?),
+    }
+}
+
+fn encode_non_empty_frame<T: Serialize>(meta: &T, payload: &[u8]) -> Result<Vec<u8>, CommandError> {
+    if payload.is_empty() {
+        return Err(imaging::invalid("图片处理结果为空").into());
+    }
+    Ok(imaging::encode_frame(meta, payload)?)
+}
 
 #[tauri::command]
 pub async fn image_inspect(
-    job_id: String,
-    input: Input,
+    request: Request<'_>,
     jobs: State<'_, Arc<ImageJobs>>,
     cms: State<'_, CmsService>,
-) -> Result<Inspection, CommandError> {
+) -> Result<Response, CommandError> {
     let generation = cms.authorize().await?;
-    let result = jobs
-        .run(job_id, move |cancel| imaging::inspect(input, cancel))
+    let parsed = decode_request_meta::<InspectMeta>(&request)?;
+    // 先解析轻量元数据并登记任务，取得并发许可后再把大载荷拷贝/解码移出异步线程。
+    let guard = jobs.begin(parsed.meta.job_id.clone())?;
+    let permit = jobs.permit(&guard.cancel).await?;
+    let (meta, bytes) = imaging::decode_parts_blocking(parsed, &guard.flag)?;
+    let mime_type = meta.mime_type;
+    let (mut result_meta, preview_bytes, decoded) = jobs
+        .run_with_permit(&guard, permit, move |cancel| {
+            imaging::inspect_bytes(&bytes, &mime_type, cancel)
+        })
         .await?;
-    cms.ensure_generation(generation).await?;
-    Ok(result)
+    // 在会话锁内原子校验代际与取消标记后再写原图缓存，杜绝登出或关窗取消把旧图写回缓存。
+    let source_id = cms
+        .run_if_generation(generation, || {
+            imaging::check(&guard.flag)?;
+            Ok::<_, imaging::ImageError>(jobs.cache_source(generation, decoded))
+        })
+        .await??;
+    result_meta.source_id = Some(source_id);
+    let frame = encode_non_empty_frame(&result_meta, &preview_bytes)?;
+    Ok(Response::new(frame))
 }
 
 #[tauri::command]
 pub async fn image_process(
-    request: ProcessRequest,
+    request: Request<'_>,
     jobs: State<'_, Arc<ImageJobs>>,
     cms: State<'_, CmsService>,
-) -> Result<Output, CommandError> {
+) -> Result<Response, CommandError> {
     let generation = cms.authorize().await?;
-    let result = jobs
-        .run(request.job_id.clone(), move |cancel| {
-            imaging::process(request, cancel)
+    let parsed = decode_request_meta::<ProcessMeta>(&request)?;
+    let guard = jobs.begin(parsed.meta.job_id.clone())?;
+    let cached = parsed
+        .meta
+        .source_id
+        .as_deref()
+        .and_then(|id| jobs.get_source(generation, id));
+    let has_payload = !parsed.is_empty();
+    if cached.is_none() && !has_payload {
+        return Err(imaging::cache_miss().into());
+    }
+    let permit = jobs.permit(&guard.cancel).await?;
+    let (meta, raw_bytes) = if has_payload {
+        let (meta, bytes) = imaging::decode_parts_blocking(parsed, &guard.flag)?;
+        (meta, Some(bytes))
+    } else {
+        (parsed.meta, None)
+    };
+    let (mut output_meta, encoded, newly_decoded) = jobs
+        .run_with_permit(&guard, permit, move |cancel| {
+            imaging::process_bytes(meta, raw_bytes, cached, cancel)
         })
         .await?;
-    cms.ensure_generation(generation).await?;
-    Ok(result)
+    // 缓存失效重传解码后自动回填原图缓存并返回新 sourceId，后续调参直接复用。
+    if let Some(decoded) = newly_decoded {
+        let source_id = cms
+            .run_if_generation(generation, || {
+                imaging::check(&guard.flag)?;
+                Ok::<_, imaging::ImageError>(jobs.cache_source(generation, decoded))
+            })
+            .await??;
+        output_meta.source_id = Some(source_id);
+    } else {
+        cms.ensure_generation(generation).await?;
+        imaging::check(&guard.flag)?;
+    }
+    let frame = encode_non_empty_frame(&output_meta, &encoded)?;
+    Ok(Response::new(frame))
 }
 
 #[tauri::command]
 pub fn image_cancel(job_id: String, jobs: State<'_, Arc<ImageJobs>>) {
     jobs.cancel(&job_id);
+}
+
+#[tauri::command]
+pub fn image_release(source_id: Option<String>, jobs: State<'_, Arc<ImageJobs>>) {
+    match source_id {
+        Some(id) => jobs.release_source(&id),
+        None => jobs.clear_sources(),
+    }
 }
 
 #[derive(Serialize)]
@@ -53,28 +126,32 @@ pub struct ExportResult {
 
 #[tauri::command]
 pub async fn image_export(
-    job_id: String,
-    input: Input,
-    format: Format,
-    file_name: String,
+    request: Request<'_>,
     app: tauri::AppHandle,
     cms: State<'_, CmsService>,
     jobs: State<'_, Arc<ImageJobs>>,
 ) -> Result<ExportResult, CommandError> {
     let generation = cms.authorize().await?;
+    let parsed = decode_request_meta::<ExportMeta>(&request)?;
+    let ExportMeta {
+        job_id,
+        mime_type,
+        format,
+        file_name,
+    } = parsed.meta.clone();
     if file_name.is_empty() || file_name.len() > 255 || file_name.contains(['/', '\\', ':', '\0']) {
         return Err(imaging::invalid("导出文件名无效").into());
     }
+    // 在解码载荷与打开系统保存对话框前登记任务并取得并发许可，提前取消直接中止且不阻塞异步线程。
     let guard = jobs.begin(job_id)?;
-    let flag = guard.flag.clone();
-    let permit = jobs.permit().await?;
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
-        let _permit = permit;
-        imaging::check(&flag)?;
-        imaging::validate_export(input, format, &flag)
-    })
-    .await
-    .map_err(|_| imaging::invalid("导出图片校验失败"))??;
+    let permit = jobs.permit(&guard.cancel).await?;
+    let (_, bytes) = imaging::decode_parts_blocking(parsed, &guard.flag)?;
+    let bytes = jobs
+        .run_with_permit(&guard, permit, move |cancel| {
+            imaging::validate_export_bytes(&bytes, &mime_type, format, cancel)?;
+            Ok(bytes)
+        })
+        .await?;
     cms.ensure_generation(generation).await?;
     imaging::check(&guard.flag)?;
     let selected = tauri::async_runtime::spawn_blocking(move || {

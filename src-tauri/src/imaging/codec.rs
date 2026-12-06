@@ -326,6 +326,13 @@ pub(super) fn palette_png(image: &RgbaImage, cancel: &AtomicBool) -> Result<Opti
     Ok(Some(optimize(&bytes, cancel)?))
 }
 
+pub fn webp_preview_bytes(image: &RgbaImage) -> Result<Vec<u8>> {
+    webp::Encoder::from_rgba(image, image.width(), image.height())
+        .encode_simple(false, 88.0)
+        .map_err(codec_error)
+        .map(|memory| memory.to_vec())
+}
+
 pub fn encode(
     image: &RgbaImage,
     format: Format,

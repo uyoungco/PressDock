@@ -2,9 +2,25 @@ import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { isAndroid, homePath } from "@/lib/platform";
 
+function settingsFallbackTarget(search: string) {
+  const params = new URLSearchParams(search);
+  if (params.get("tab")) {
+    params.delete("tab");
+    params.delete("purpose");
+    const next = params.toString();
+    return next ? `/settings?${next}` : "/settings";
+  }
+  const returnTo = params.get("returnTo") ?? "";
+  return /^articles\/(quality|review-[123])$/.test(returnTo)
+    ? `/${returnTo}`
+    : returnTo === "import"
+      ? "/import"
+      : homePath();
+}
+
 // 系统返回先关闭最上层浮层；根页面交回原生，将应用放到后台。
 export function useAndroidShell() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
     if (!isAndroid()) return;
@@ -26,10 +42,18 @@ export function useAndroidShell() {
         );
       } else if (pathname !== homePath() && pathname !== "/login") {
         event.preventDefault();
-        // 完整设置拥有分项、提供商和编辑层级，不再统一返回素材导入。
-        if (pathname === "/settings")
-          window.dispatchEvent(new Event("pressdock-settings-back"));
-        else void navigate(homePath());
+        // 完整设置拥有分项、提供商和编辑层级；若设置页仍在懒加载尚未注册监听，则直接回退上一级。
+        if (pathname === "/settings") {
+          const settingsBack = new Event("pressdock-settings-back", {
+            cancelable: true,
+          });
+          window.dispatchEvent(settingsBack);
+          if (!settingsBack.defaultPrevented) {
+            void navigate(settingsFallbackTarget(search));
+          }
+        } else {
+          void navigate(homePath());
+        }
       }
     };
     window.addEventListener("pressdock-back", back);
@@ -37,5 +61,5 @@ export function useAndroidShell() {
       window.removeEventListener("pressdock-back", back);
       delete document.documentElement.dataset.platform;
     };
-  }, [pathname, navigate]);
+  }, [pathname, search, navigate]);
 }

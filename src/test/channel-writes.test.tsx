@@ -62,7 +62,8 @@ beforeEach(() => {
     height: 124,
     format: "png",
     byteSize: 5,
-    previewBase64: "AQID",
+    previewMimeType: "image/webp",
+    previewBytes: new Uint8Array([1, 2, 3]),
   });
   vi.mocked(imageService.process).mockResolvedValue({
     result: {

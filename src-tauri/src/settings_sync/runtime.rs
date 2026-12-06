@@ -391,8 +391,7 @@ impl SettingsSync {
         }
         self.reads.fetch_add(1, Ordering::SeqCst);
         let raw = self.request(&token, "bootstrap", None).await?;
-        validate_document(&raw, DocumentKind::Bootstrap, None, &[])?;
-        let boot: Bootstrap = serde_json::from_slice(&raw)?;
+        let boot = parse_bootstrap(&raw)?;
         // 先识别在旧进程已经提交而响应丢失的操作，防止 create/delete 重放两次。
         let _ai = ai.operations.lock().await;
         let _gate = self.gate.lock().await;
@@ -428,8 +427,7 @@ impl SettingsSync {
         self.local.install(db, boot).await
     }
     fn receipt(raw: &[u8], pending: &Pending) -> SyncResult<Receipt> {
-        validate_document(raw, DocumentKind::Receipt, None, &[])?;
-        let r: Receipt = serde_json::from_slice(raw)?;
+        let r = parse_receipt(raw)?;
         if r.operation_id != pending.operation_id
             || r.device_id != pending.device_id
             || r.sequence != pending.sequence

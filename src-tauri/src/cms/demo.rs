@@ -1,6 +1,5 @@
 //! 独立演示包的本机数据源；不创建网络请求，也不读取真实凭据。
 use super::*;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use sqlx::SqlitePool;
 use std::io::Cursor;
 use tokio::sync::{Mutex, MutexGuard};
@@ -126,6 +125,32 @@ impl DemoCms {
     }
     pub async fn authorize(&self) -> Result<u64, CmsError> {
         Ok(self.signed_in().await?.generation)
+    }
+    pub async fn run_if_generation<T>(
+        &self,
+        generation: u64,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, CmsError> {
+        let state = self.signed_in().await?;
+        if state.generation != generation {
+            return Err(CmsError::new("SESSION_CHANGED", "演示会话已变化"));
+        }
+        Ok(action())
+    }
+    pub async fn run_async_if_generation<T, F, Fut>(
+        &self,
+        generation: u64,
+        action: F,
+    ) -> Result<T, CmsError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = T>,
+    {
+        let state = self.signed_in().await?;
+        if state.generation != generation {
+            return Err(CmsError::new("SESSION_CHANGED", "演示会话已变化"));
+        }
+        Ok(action().await)
     }
     pub async fn login(&self, input: LoginRequest) -> Result<AuthSession, CmsError> {
         if input.username != "demo" || input.password != "demo" {
@@ -369,10 +394,13 @@ impl DemoCms {
                 .await
                 .map_err(storage)?;
         let (mime_type, bytes) = row.ok_or_else(|| invalid("演示图片不存在"))?;
+        if bytes.is_empty() {
+            return Err(invalid("演示图片内容为空"));
+        }
         Ok(PromoteImage {
             mime_type,
             byte_size: bytes.len(),
-            data_base64: STANDARD.encode(bytes),
+            bytes,
         })
     }
     pub async fn upload(&self, input: UploadImage) -> Result<UploadedImage, CmsError> {
@@ -399,6 +427,7 @@ impl DemoCms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
 
     fn query() -> PromoteQuery {
         PromoteQuery {
@@ -573,22 +602,23 @@ mod tests {
             .image(format!("{IMAGE_PREFIX}seed-0.png"))
             .await
             .unwrap();
+        let original_base64 = STANDARD.encode(&original.bytes);
         let uploaded = demo
             .upload(UploadImage {
                 file_name: "demo.png".into(),
                 mime_type: original.mime_type.clone(),
-                data_base64: original.data_base64.clone(),
+                data_base64: original_base64.clone(),
             })
             .await
             .unwrap();
         assert!(uploaded.url.starts_with(IMAGE_PREFIX));
         let loaded = demo.image(uploaded.url).await.unwrap();
-        assert_eq!(loaded.data_base64, original.data_base64);
+        assert_eq!(loaded.bytes, original.bytes);
         assert!(
             demo.upload(UploadImage {
                 file_name: "wrong.jpg".into(),
                 mime_type: "image/jpeg".into(),
-                data_base64: original.data_base64
+                data_base64: original_base64
             })
             .await
             .is_err()

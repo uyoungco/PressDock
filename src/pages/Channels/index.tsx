@@ -1,7 +1,7 @@
+import { lazy, Suspense } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { isAndroid } from "@/lib/platform";
 import { useChannelController } from "@/features/channels/use-channel-controller";
-import { MobileChannelView } from "@/features/channels/MobileChannelView";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { Copy, Plus, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -41,6 +41,12 @@ import {
   type PromoteRecord,
   type PromoteField,
 } from "@/types/cms";
+
+const MobileChannelView = lazy(() =>
+  import("@/features/channels/MobileChannelView").then((m) => ({
+    default: m.MobileChannelView,
+  })),
+);
 
 const show = (value: string | number | null) =>
   value === "" || value === null ? "—" : String(value);
@@ -241,7 +247,13 @@ function ChannelResults() {
   if (isAndroid() || compact)
     return (
       <>
-        <MobileChannelView controller={controller} />
+        <Suspense
+          fallback={
+            <Skeleton aria-label="正在加载渠道素材" className="h-64 w-full" />
+          }
+        >
+          <MobileChannelView controller={controller} />
+        </Suspense>
         <MaterialDetail
           row={selected}
           onClose={() => setSelected(null)}

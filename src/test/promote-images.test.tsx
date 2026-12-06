@@ -9,10 +9,10 @@ import { deferred } from "./cms-fixtures";
 import type { PromoteImagePayload } from "@/types/cms";
 
 vi.mock("@/services/tauri/cms", () => ({ cmsIpc: { image: vi.fn() } }));
-const payload = {
+const payload: PromoteImagePayload = {
   mimeType: "image/png",
   byteSize: 5,
-  dataBase64: btoa("image"),
+  bytes: new Uint8Array([105, 109, 97, 103, 101]),
 };
 const dimensions = vi.fn(async () => ({ width: 280, height: 124 }));
 beforeEach(() => {

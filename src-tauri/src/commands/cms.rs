@@ -1,12 +1,12 @@
 use crate::{
     cms::{
         AuthSession, ChannelGroup, CmsError, CmsService, LoginRequest, LogoutResult,
-        MutationResult, PromoteImage, PromoteInput, PromotePage, PromoteQuery, PromoteRecord,
+        MutationResult, PromoteImageMeta, PromoteInput, PromotePage, PromoteQuery, PromoteRecord,
         UploadImage, UploadedImage,
     },
     error::CommandError,
 };
-use tauri::State;
+use tauri::{State, ipc::Response};
 use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
@@ -31,12 +31,14 @@ pub async fn cms_restore_session(
 pub async fn cms_logout(
     cms: State<'_, CmsService>,
     harvest: State<'_, crate::harvest::HarvestService>,
+    jobs: State<'_, std::sync::Arc<crate::imaging::ImageJobs>>,
     database: State<'_, crate::database::Database>,
     gate: State<'_, super::DraftGate>,
 ) -> Result<LogoutResult, CommandError> {
     let _guard = gate.0.lock().await;
     harvest.stop();
-    let result = cms.logout().await;
+    // 内存会话代际递增后立即释放图片缓存，不等待远端注销 HTTP 请求完成。
+    let result = cms.logout_with_cleanup(|| jobs.clear_sources()).await;
     // 明确退出清除此设备的素材草稿，即使会话已过期也可完成清理。
     {
         sqlx::query("DELETE FROM channel_edit_drafts")
@@ -64,8 +66,17 @@ pub async fn cms_list_promote_data(
 pub async fn cms_load_promote_image(
     url: String,
     cms: State<'_, CmsService>,
-) -> Result<PromoteImage, CommandError> {
-    Ok(cms.load_image(url).await?)
+) -> Result<Response, CommandError> {
+    let image = cms.load_image(url).await?;
+    if image.bytes.is_empty() {
+        return Err(CmsError::new("IMAGE_LOAD", "图片内容为空").into());
+    }
+    let meta = PromoteImageMeta {
+        mime_type: image.mime_type,
+        byte_size: image.byte_size,
+    };
+    let frame = crate::imaging::encode_frame(&meta, &image.bytes)?;
+    Ok(Response::new(frame))
 }
 
 #[tauri::command]

@@ -14,7 +14,8 @@ fn source(image: &RgbaImage) -> Input {
 fn request(image: &RgbaImage, format: Format) -> ProcessRequest {
     ProcessRequest {
         job_id: uuid::Uuid::new_v4().to_string(),
-        input: source(image),
+        source_id: None,
+        input: Some(source(image)),
         crop: Crop {
             x: 0.0,
             y: 0.0,
@@ -132,7 +133,7 @@ fn enforces_byte_limit_and_searches_quality_without_resizing() {
 fn rejects_invalid_content_mime_resource_limits_and_options() {
     let image = gradient();
     let mut input = request(&image, Format::Png);
-    input.input.mime_type = "image/jpeg".into();
+    input.input.as_mut().unwrap().mime_type = "image/jpeg".into();
     assert!(process(input, &flag()).is_err());
     assert!(
         inspect(
@@ -270,10 +271,10 @@ fn orientation_is_applied_once_and_removed_on_export() {
     .unwrap();
     assert_eq!((inspected.width, inspected.height), (200, 320));
     let mut input = request(&image, Format::Png);
-    input.input = Input {
+    input.input = Some(Input {
         data_base64: STANDARD.encode(oriented),
         mime_type: "image/jpeg".into(),
-    };
+    });
     let output = process(input, &flag()).unwrap();
     assert_eq!((output.width, output.height), (200, 320));
     let exported = STANDARD.decode(output.data_base64).unwrap();
@@ -457,19 +458,20 @@ fn cmyk_jpeg_header_is_rejected_before_implicit_rgb_decode() {
 #[tokio::test]
 async fn queued_cancel_duplicate_ids_and_cleanup() {
     let jobs = Arc::new(ImageJobs::default());
-    let permit = jobs.permit().await.unwrap();
+    let holder = jobs.begin(uuid::Uuid::new_v4().to_string()).unwrap();
+    let permit = jobs.permit(&holder.cancel).await.unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let task_jobs = jobs.clone();
     let task_id = id.clone();
     let task = tokio::spawn(async move { task_jobs.run(task_id, |_| Ok(123)).await });
-    while !jobs.jobs.lock().unwrap().contains_key(&id) {
+    while !jobs.jobs.lock().unwrap().active.contains_key(&id) {
         tokio::task::yield_now().await;
     }
     assert!(jobs.begin(id.clone()).is_err());
     jobs.cancel(&id);
-    drop(permit);
+    drop((permit, holder));
     assert_eq!(task.await.unwrap().err().unwrap().code, "IMAGE_CANCELLED");
-    assert!(jobs.jobs.lock().unwrap().is_empty());
+    assert!(jobs.jobs.lock().unwrap().active.is_empty());
 }
 
 // Optional isolated UI QA bridge, executed only by scripts/image-qa.mjs. It uses
@@ -480,31 +482,30 @@ fn qa_bridge() {
         return;
     };
     let output_path = std::env::var("PRESSDOCK_IMAGE_QA_OUTPUT").unwrap();
-    let request: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(input_path).unwrap()).unwrap();
-    let result: Result<serde_json::Value> = (|| match request["command"].as_str() {
-        Some("image_inspect") => Ok(serde_json::to_value(inspect(
-            serde_json::from_value(request["args"]["input"].clone()).map_err(invalid_json)?,
-            &flag(),
-        )?)
-        .unwrap()),
-        Some("image_process") => Ok(serde_json::to_value(process(
-            serde_json::from_value(request["args"]["request"].clone()).map_err(invalid_json)?,
-            &flag(),
-        )?)
-        .unwrap()),
+    let command = std::env::var("PRESSDOCK_IMAGE_QA_COMMAND").unwrap_or_default();
+    let raw = std::fs::read(input_path).unwrap();
+    let result: Result<Vec<u8>> = (|| match command.as_str() {
+        "image_inspect" => {
+            let (meta, payload) = decode_frame::<InspectMeta>(&raw)?;
+            let (out_meta, preview_bytes, _) = inspect_bytes(payload, &meta.mime_type, &flag())?;
+            encode_frame(&out_meta, &preview_bytes)
+        }
+        "image_process" => {
+            let (meta, payload) = decode_frame::<ProcessMeta>(&raw)?;
+            let (out_meta, encoded, _) =
+                process_bytes(meta, Some(payload.to_vec()), None, &flag())?;
+            encode_frame(&out_meta, &encoded)
+        }
         _ => Err(invalid("隔离验收只允许图片检查和处理")),
     })();
-    let response = match result {
-        Ok(value) => serde_json::json!({ "ok": true, "value": value }),
+    match result {
+        Ok(frame) => std::fs::write(output_path, frame).unwrap(),
         Err(error) => {
-            serde_json::json!({ "ok": false, "error": { "code": error.code, "message": error.message } })
+            let error_path = format!("{output_path}.error.json");
+            let body = serde_json::json!({ "code": error.code, "message": error.message });
+            std::fs::write(error_path, serde_json::to_vec(&body).unwrap()).unwrap();
         }
-    };
-    std::fs::write(output_path, serde_json::to_vec(&response).unwrap()).unwrap();
-}
-fn invalid_json(error: serde_json::Error) -> ImageError {
-    invalid(error.to_string())
+    }
 }
 
 #[test]
@@ -585,4 +586,327 @@ fn generate_visual_samples_when_requested() {
         }
     }
     std::fs::write(directory.join("metrics.csv"), report).unwrap();
+}
+
+#[tokio::test]
+async fn queued_job_cancels_immediately_while_waiting_for_permit() {
+    let jobs = Arc::new(ImageJobs::default());
+    let holder = jobs.begin(uuid::Uuid::new_v4().to_string()).unwrap();
+    let _permit = jobs.permit(&holder.cancel).await.unwrap();
+
+    let queued_id = uuid::Uuid::new_v4().to_string();
+    let jobs_clone = jobs.clone();
+    let id_clone = queued_id.clone();
+    let task = tokio::spawn(async move { jobs_clone.run(id_clone, |_| Ok(())).await });
+
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    jobs.cancel(&queued_id);
+
+    let result = tokio::time::timeout(std::time::Duration::from_millis(300), task)
+        .await
+        .expect("排队任务应在取消后立即返回，而非等待前序 permit 释放")
+        .unwrap();
+    assert_eq!(result.err().unwrap().code, "IMAGE_CANCELLED");
+}
+
+#[test]
+fn cached_source_avoids_redecoding_and_isolates_generation() {
+    let jobs = ImageJobs::default();
+    let sample = gradient();
+    let (inspection, decoded) = inspect_with_decoded(source(&sample), &flag()).unwrap();
+    assert_eq!(inspection.preview_mime_type, "image/webp");
+    assert_eq!(
+        codec::identify(&STANDARD.decode(&inspection.preview_base64).unwrap()).unwrap(),
+        Format::Webp
+    );
+
+    let id1 = jobs.cache_source(1, decoded.clone());
+    let id2 = jobs.cache_source(1, decoded.clone());
+    let id3 = jobs.cache_source(1, decoded.clone());
+    // 仅保留最近 2 张缓存，最早的 id1 被淘汰。
+    assert!(jobs.get_source(1, &id1).is_none());
+    assert!(jobs.get_source(1, &id2).is_some());
+    assert!(jobs.get_source(1, &id3).is_some());
+    // 跨登录代际严格隔离。
+    assert!(jobs.get_source(2, &id3).is_none());
+
+    let mut req = request(&sample, Format::Jpeg);
+    req.input = None;
+    req.source_id = Some(id3.clone());
+    let output = process_with_cached(req, jobs.get_source(1, &id3), &flag()).unwrap();
+    assert_eq!((output.width, output.height), (320, 200));
+
+    let mut miss_req = request(&sample, Format::Jpeg);
+    miss_req.input = None;
+    assert_eq!(
+        process_with_cached(miss_req, None, &flag())
+            .err()
+            .unwrap()
+            .code,
+        "IMAGE_CACHE_MISS"
+    );
+
+    // 主动释放单张缓存与全量清空立即生效。
+    assert_eq!(jobs.cached_source_count(), 2);
+    jobs.release_source(&id2);
+    assert!(jobs.get_source(1, &id2).is_none());
+    assert_eq!(jobs.cached_source_count(), 1);
+    jobs.clear_sources();
+    assert_eq!(jobs.cached_source_count(), 0);
+}
+
+#[test]
+fn binary_frame_round_trips_and_rejects_malformed_frames() {
+    let payload = codec::png_bytes(&gradient()).unwrap();
+    let meta = serde_json::json!({
+        "jobId": uuid::Uuid::new_v4().to_string(),
+        "mimeType": "image/png"
+    });
+    let frame = encode_frame(&meta, &payload).unwrap();
+    let (decoded, bytes) = decode_frame::<InspectMeta>(&frame).unwrap();
+    assert_eq!(decoded.mime_type, "image/png");
+    assert_eq!(bytes, payload.as_slice());
+
+    let (inspected, preview_bytes, _) = inspect_bytes(bytes, &decoded.mime_type, &flag()).unwrap();
+    let out_frame = encode_frame(&inspected, &preview_bytes).unwrap();
+    assert!(out_frame.len() < frame.len() + 256);
+
+    assert!(decode_frame::<InspectMeta>(&[]).is_err());
+    assert!(decode_frame::<InspectMeta>(&[0, 0, 0, 0]).is_err());
+    assert!(decode_frame::<InspectMeta>(&[0, 0, 1, 0, b'{']).is_err());
+}
+
+#[test]
+fn json_image_request_supports_android_object_and_fallback_byte_array() {
+    let payload = codec::png_bytes(&gradient()).unwrap();
+    let job_id = uuid::Uuid::new_v4().to_string();
+    // Android postMessage JSON 对象形态
+    let android_json = serde_json::json!({
+        "meta": { "jobId": job_id, "mimeType": "image/png" },
+        "dataBase64": STANDARD.encode(&payload),
+    });
+    let (meta, bytes) = decode_json_request::<InspectMeta>(&android_json).unwrap();
+    assert_eq!(meta.mime_type, "image/png");
+    assert_eq!(bytes, payload);
+
+    // Android 命中 sourceId 缓存时省略 dataBase64
+    let cached_process = serde_json::json!({
+        "meta": {
+            "jobId": uuid::Uuid::new_v4().to_string(),
+            "sourceId": uuid::Uuid::new_v4().to_string(),
+            "crop": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
+            "format": "jpeg",
+            "quality": 90
+        }
+    });
+    let (proc_meta, empty_bytes) = decode_json_request::<ProcessMeta>(&cached_process).unwrap();
+    assert!(proc_meta.source_id.is_some());
+    assert!(empty_bytes.is_empty());
+
+    // 桌面 postMessage 降级字节数组形态
+    let frame = encode_frame(
+        &serde_json::json!({ "jobId": uuid::Uuid::new_v4().to_string(), "mimeType": "image/png" }),
+        &payload,
+    )
+    .unwrap();
+    let byte_array = serde_json::Value::Array(
+        frame
+            .iter()
+            .map(|b| serde_json::Value::Number((*b).into()))
+            .collect(),
+    );
+    let (fallback_meta, fallback_bytes) = decode_json_request::<InspectMeta>(&byte_array).unwrap();
+    assert_eq!(fallback_meta.mime_type, "image/png");
+    assert_eq!(fallback_bytes, payload);
+
+    // 拒绝非法 JSON 与越界字节
+    assert!(decode_json_request::<InspectMeta>(&serde_json::json!("bad")).is_err());
+    assert!(decode_json_request::<InspectMeta>(&serde_json::json!([256])).is_err());
+}
+
+#[tokio::test]
+async fn logout_prevents_inflight_inspect_from_repopulating_source_cache() {
+    let (cms, _server) = crate::cms::ipc_service().await;
+    let jobs = Arc::new(ImageJobs::default());
+    let generation = cms.authorize().await.unwrap();
+    let (_, _, decoded) = inspect_bytes(
+        &codec::png_bytes(&gradient()).unwrap(),
+        "image/png",
+        &flag(),
+    )
+    .unwrap();
+
+    // 模拟退出登录：先切换会话代际，再清理缓存。
+    let _ = cms.logout().await;
+    jobs.clear_sources();
+
+    // 并发迟到的旧代际 inspect 尝试通过 run_if_generation 写回缓存时被拒绝，缓存保持为空。
+    let err = cms
+        .run_if_generation(generation, || jobs.cache_source(generation, decoded))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(err.code, "SESSION_CHANGED");
+    assert_eq!(jobs.cached_source_count(), 0);
+}
+
+#[tokio::test]
+async fn logout_clears_image_cache_before_remote_logout_finishes() {
+    let (cms, server) = crate::cms::ipc_service().await;
+    wiremock::Mock::given(wiremock::matchers::method("DELETE"))
+        .and(wiremock::matchers::path("/api/Auth/Logout"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_delay(std::time::Duration::from_millis(250)),
+        )
+        .mount(&server)
+        .await;
+
+    let jobs = Arc::new(ImageJobs::default());
+    let generation = cms.authorize().await.unwrap();
+    let (_, _, decoded) = inspect_bytes(
+        &codec::png_bytes(&gradient()).unwrap(),
+        "image/png",
+        &flag(),
+    )
+    .unwrap();
+    jobs.cache_source(generation, decoded);
+    assert_eq!(jobs.cached_source_count(), 1);
+
+    let cms_arc = Arc::new(cms);
+    let logout_cms = cms_arc.clone();
+    let logout_jobs = jobs.clone();
+    let logout_task = tokio::spawn(async move {
+        logout_cms
+            .logout_with_cleanup(|| logout_jobs.clear_sources())
+            .await
+    });
+
+    // 远端注销 HTTP 仍在等待中，原图缓存必须已被立即清空。
+    tokio::time::timeout(std::time::Duration::from_millis(120), async {
+        while jobs.cached_source_count() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("退出登录应在远端注销返回前立即释放原图缓存");
+    assert!(!logout_task.is_finished());
+    logout_task.await.unwrap();
+}
+
+#[test]
+fn process_bytes_returns_newly_decoded_image_for_cache_refill() {
+    let payload = codec::png_bytes(&gradient()).unwrap();
+    let meta = ProcessMeta {
+        job_id: uuid::Uuid::new_v4().to_string(),
+        source_id: None,
+        mime_type: "image/png".into(),
+        crop: Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        },
+        size: None,
+        format: Format::Jpeg,
+        max_bytes: None,
+        quality: 90,
+    };
+    let (_, _, newly_decoded) = process_bytes(meta, Some(payload), None, &flag()).unwrap();
+    let cached = Arc::new(newly_decoded.expect("未命中缓存的重传处理应返回已解码原图供回填缓存"));
+
+    let hit_meta = ProcessMeta {
+        job_id: uuid::Uuid::new_v4().to_string(),
+        source_id: Some(uuid::Uuid::new_v4().to_string()),
+        mime_type: String::new(),
+        crop: Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        },
+        size: None,
+        format: Format::Jpeg,
+        max_bytes: None,
+        quality: 90,
+    };
+    let (_, _, hit_decoded) = process_bytes(hit_meta, None, Some(cached), &flag()).unwrap();
+    assert!(hit_decoded.is_none());
+}
+
+#[test]
+fn early_cancel_before_begin_rejects_job_and_skips_payload_decode() {
+    let jobs = Arc::new(ImageJobs::default());
+    let early_id = uuid::Uuid::new_v4().to_string();
+    // 取消先于 begin 到达时，登记任务必须立即返回 IMAGE_CANCELLED。
+    jobs.cancel(&early_id);
+    let err = jobs.begin(early_id).err().expect("提前取消的任务不得启动");
+    assert_eq!(err.code, "IMAGE_CANCELLED");
+
+    // 已登记但取消标记被置位时，延迟载荷解码必须直接中止（不会尝试解码非法 Base64）。
+    let active_id = uuid::Uuid::new_v4().to_string();
+    let json_req = serde_json::json!({
+        "meta": {
+            "jobId": active_id,
+            "mimeType": "image/png"
+        },
+        "dataBase64": "!!!not-valid-base64!!!"
+    });
+    let parsed = decode_json_meta::<InspectMeta>(&json_req).unwrap();
+    let guard = jobs.begin(parsed.meta.job_id.clone()).unwrap();
+    jobs.cancel(&parsed.meta.job_id);
+    let err = parsed.into_bytes(&guard.flag).unwrap_err();
+    assert_eq!(err.code, "IMAGE_CANCELLED");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn payload_decode_waits_for_permit_and_runs_off_async_worker() {
+    let jobs = Arc::new(ImageJobs::default());
+    let holder = jobs.begin(uuid::Uuid::new_v4().to_string()).unwrap();
+    let permit = jobs.permit(&holder.cancel).await.unwrap();
+
+    // 排队任务等待许可期间被取消时，不会触发载荷解码（即使载荷是无效 Base64 也返回 IMAGE_CANCELLED）。
+    let queued_id = uuid::Uuid::new_v4().to_string();
+    let queued_req = serde_json::json!({
+        "meta": {
+            "jobId": queued_id,
+            "mimeType": "image/png"
+        },
+        "dataBase64": "!!!invalid-base64!!!"
+    });
+    let jobs_clone = jobs.clone();
+    let queued_id_clone = queued_id.clone();
+    let waiter = tokio::spawn(async move {
+        let parsed = decode_json_meta::<InspectMeta>(&queued_req)?;
+        let guard = jobs_clone.begin(parsed.meta.job_id.clone())?;
+        let permit = jobs_clone.permit(&guard.cancel).await?;
+        let _permit = permit;
+        decode_parts_blocking(parsed, &guard.flag)
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    jobs.cancel(&queued_id_clone);
+    let err = tokio::time::timeout(std::time::Duration::from_millis(300), waiter)
+        .await
+        .expect("排队任务应在取消后立即返回")
+        .unwrap()
+        .err()
+        .unwrap();
+    assert_eq!(err.code, "IMAGE_CANCELLED");
+
+    // 释放并发许可后，多线程运行时下通过 block_in_place 正常完成解码。
+    drop((permit, holder));
+    let ok_id = uuid::Uuid::new_v4().to_string();
+    let ok_req = serde_json::json!({
+        "meta": {
+            "jobId": ok_id,
+            "mimeType": "image/png"
+        },
+        "dataBase64": STANDARD.encode([1u8, 2, 3, 4])
+    });
+    let parsed = decode_json_meta::<InspectMeta>(&ok_req).unwrap();
+    let guard = jobs.begin(parsed.meta.job_id.clone()).unwrap();
+    let _permit = jobs.permit(&guard.cancel).await.unwrap();
+    let (meta, bytes) = decode_parts_blocking(parsed, &guard.flag).unwrap();
+    assert_eq!(meta.job_id, ok_id);
+    assert_eq!(bytes, vec![1, 2, 3, 4]);
 }

@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../vendor/photocraft-web-0.23.1": "photocraft"
+    }
+  }
+}

@@ -111,29 +111,44 @@ const server = await createServer({
               return;
             }
             const id = randomUUID();
-            const inputPath = path.join(directory, `${id}-input.json`);
-            const outputPath = path.join(directory, `${id}-output.json`);
-            response.setHeader("content-type", "application/json");
+            const inputPath = path.join(directory, `${id}-input.bin`);
+            const outputPath = path.join(directory, `${id}-output.bin`);
+            const errorPath = `${outputPath}.error.json`;
             try {
               let length = 0;
               const chunks = [];
               for await (const chunk of request) {
                 length += chunk.length;
-                if (length > 30 * 1024 * 1024)
+                if (length > 24 * 1024 * 1024)
                   throw new Error("验收输入超过限制");
                 chunks.push(chunk);
               }
-              const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-              if (body.command === "image_cancel") {
-                workers.get(body.args.jobId)?.kill();
+              const raw = Buffer.concat(chunks);
+              const command = String(
+                request.headers["x-image-qa-command"] ?? "",
+              );
+              if (command === "image_release") {
+                response.setHeader("content-type", "application/json");
                 response.end(JSON.stringify({ ok: true, value: null }));
                 return;
               }
-              if (!["image_inspect", "image_process"].includes(body.command))
+              if (command === "image_cancel") {
+                const body = JSON.parse(raw.toString("utf8"));
+                workers.get(body.jobId)?.kill();
+                response.setHeader("content-type", "application/json");
+                response.end(JSON.stringify({ ok: true, value: null }));
+                return;
+              }
+              if (!["image_inspect", "image_process"].includes(command))
                 throw new Error("验收不允许此命令");
-              const jobId = body.args.jobId ?? body.args.request?.jobId;
+              if (raw.byteLength < 4) throw new Error("验收输入帧无效");
+              const metaLen = raw.readUInt32BE(0);
+              const meta = JSON.parse(
+                raw.subarray(4, 4 + metaLen).toString("utf8"),
+              );
+              const jobId = meta.jobId;
               if (workers.size >= 4) throw new Error("验收任务繁忙");
-              await writeFile(inputPath, JSON.stringify(body));
+              await writeFile(inputPath, raw);
               const child = spawn(
                 binary,
                 ["imaging::tests::qa_bridge", "--exact", "--nocapture"],
@@ -141,6 +156,7 @@ const server = await createServer({
                   cwd: root,
                   env: {
                     ...env,
+                    PRESSDOCK_IMAGE_QA_COMMAND: command,
                     PRESSDOCK_IMAGE_QA_INPUT: inputPath,
                     PRESSDOCK_IMAGE_QA_OUTPUT: outputPath,
                   },
@@ -158,28 +174,38 @@ const server = await createServer({
                       : reject(new Error("验收任务已中止或失败")),
                   );
                 });
-                response.end(await readFile(outputPath));
+                if (existsSync(errorPath)) {
+                  response.writeHead(400, {
+                    "content-type": "application/json",
+                  });
+                  response.end(await readFile(errorPath));
+                } else {
+                  response.setHeader(
+                    "content-type",
+                    "application/octet-stream",
+                  );
+                  response.end(await readFile(outputPath));
+                }
               } finally {
                 workers.delete(jobId);
               }
             } catch (error) {
+              response.writeHead(400, { "content-type": "application/json" });
               response.end(
-                JSON.stringify({
-                  ok: false,
-                  error: { code: "QA_ERROR", message: error.message },
-                }),
+                JSON.stringify({ code: "QA_ERROR", message: error.message }),
               );
             } finally {
               await Promise.all([
                 rm(inputPath, { force: true }),
                 rm(outputPath, { force: true }),
+                rm(errorPath, { force: true }),
               ]);
             }
             return;
           }
           if (request.url === "/image-qa") {
             const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div>
-            <script>window.__TAURI_INTERNALS__={invoke:async(command,args)=>{const r=await fetch('/__image-qa',{method:'POST',headers:{'content-type':'application/json','x-image-qa':'${token}'},body:JSON.stringify({command,args})});const v=await r.json();if(!v.ok)throw v.error;return v.value;}};</script>
+            <script>window.__TAURI_INTERNALS__={invoke:async(command,args)=>{const binary=args instanceof Uint8Array||args instanceof ArrayBuffer;const r=await fetch('/__image-qa',{method:'POST',headers:{'content-type':binary?'application/octet-stream':'application/json','x-image-qa':'${token}','x-image-qa-command':command},body:binary?args:JSON.stringify(args??{})});if(!r.ok)throw await r.json();if(r.headers.get('content-type')?.includes('application/octet-stream'))return r.arrayBuffer();const v=await r.json();return v.value;}};</script>
             <script type="module" src="/@fs/${entry.replaceAll("\\", "/")}"></script></body></html>`;
             response.setHeader("content-type", "text/html; charset=utf-8");
             response.end(await vite.transformIndexHtml("/image-qa", html));

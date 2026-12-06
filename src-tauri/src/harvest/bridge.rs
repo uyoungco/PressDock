@@ -86,7 +86,7 @@ impl Bridge {
     }
 
     pub(crate) fn stop(&self) {
-        if let Some(task) = self.task.lock().expect("油猴连接任务锁").take() {
+        if let Some(task) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
             task.abort();
         }
     }
@@ -197,7 +197,14 @@ async fn route(app: &AppHandle, request: Request<hyper::body::Incoming>) -> Resp
             );
         }
     };
-    match app.state::<HarvestService>().enqueue(app, &request).await {
+    let Some(harvest) = app.try_state::<HarvestService>() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "BRIDGE_STARTING",
+            "PressDock 正在启动，请稍后重试",
+        );
+    };
+    match harvest.enqueue(app, &request).await {
         Ok(job) => json(
             StatusCode::OK,
             serde_json::json!({

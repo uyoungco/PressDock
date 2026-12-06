@@ -54,7 +54,20 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
         size="icon"
         onClick={
           android && settingsTab
-            ? () => window.dispatchEvent(new Event("pressdock-settings-back"))
+            ? () => {
+                const settingsBack = new Event("pressdock-settings-back", {
+                  cancelable: true,
+                });
+                window.dispatchEvent(settingsBack);
+                if (!settingsBack.defaultPrevented) {
+                  const next = new URLSearchParams(query);
+                  next.delete("tab");
+                  next.delete("purpose");
+                  void navigate(
+                    next.toString() ? `/settings?${next}` : "/settings",
+                  );
+                }
+              }
             : onMenu
         }
         aria-label={android && settingsTab ? "返回上一级" : "切换导航"}

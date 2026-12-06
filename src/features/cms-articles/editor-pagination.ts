@@ -40,3 +40,6 @@ export function pagePreview(doc: Node, from: number, to: number) {
   );
   return cleanHtml(container.innerHTML);
 }
+
+export const pageBreakShortcutLabel = "F8 / Ctrl+Shift+Enter";
+export const pageBreakShortcutKeys = "F8 Control+Shift+Enter";

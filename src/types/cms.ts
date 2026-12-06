@@ -72,17 +72,23 @@ export const promoteQuerySchema = z
   .refine((q) => q.channel !== "" || q.subchannel === "", "请先选择渠道");
 export type PromoteQuery = z.infer<typeof promoteQuerySchema>;
 
-export const promoteImageSchema = z.object({
-  mimeType: z.string().regex(/^image\/[a-z0-9.+-]+$/i),
-  byteSize: z
-    .number()
-    .int()
-    .positive()
-    .max(20 * 1024 * 1024),
-  dataBase64: z
-    .string()
-    .min(1)
-    .max(4 * Math.ceil((20 * 1024 * 1024) / 3)),
+const MAX_PROMOTE_IMAGE_BYTES = 20 * 1024 * 1024;
+const promoteImageMimeSchema = z.string().regex(/^image\/[a-z0-9.+-]+$/i);
+
+export const promoteImageMetaSchema = z.object({
+  mimeType: promoteImageMimeSchema,
+  byteSize: z.number().int().positive().max(MAX_PROMOTE_IMAGE_BYTES),
+});
+
+export const promoteImageSchema = promoteImageMetaSchema.extend({
+  bytes: z.custom<Uint8Array<ArrayBuffer>>(
+    (value) =>
+      ArrayBuffer.isView(value) &&
+      Object.prototype.toString.call(value) === "[object Uint8Array]" &&
+      value.byteLength > 0 &&
+      value.byteLength <= MAX_PROMOTE_IMAGE_BYTES,
+    "图片数据为空或无效",
+  ),
 });
 export type PromoteImagePayload = z.infer<typeof promoteImageSchema>;
 
@@ -100,7 +106,12 @@ export const promoteInputSchema = z.object({
 export type PromoteInput = z.infer<typeof promoteInputSchema>;
 export const mutationResultSchema = z.object({ succeeded: z.literal(true) });
 export const uploadedImageSchema = z.object({ url: z.string().min(1) });
-export const uploadRequestSchema = promoteImageSchema
-  .pick({ mimeType: true, dataBase64: true })
-  .extend({ fileName: z.string().min(1).max(255) });
+export const uploadRequestSchema = z.object({
+  mimeType: promoteImageMimeSchema,
+  dataBase64: z
+    .string()
+    .min(1)
+    .max(4 * Math.ceil(MAX_PROMOTE_IMAGE_BYTES / 3)),
+  fileName: z.string().min(1).max(255),
+});
 export type UploadImageRequest = z.infer<typeof uploadRequestSchema>;

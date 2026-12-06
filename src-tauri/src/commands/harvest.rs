@@ -93,13 +93,14 @@ pub async fn harvest_list_jobs(
     harvest: State<'_, HarvestService>,
 ) -> Result<JobList, CommandError> {
     let (user, generation) = cms.harvest_identity().await?;
+    // 只读列表查询不阻塞等待启动期历史过期清理；清理完成后会发出 harvest-changed 刷新视图。
     let mut jobs = database.harvest_list(user, &date).await?;
     // 历史状态来自 SQLite；当前候选标签页只从同账号的活动上下文附加。
     harvest.decorate_jobs(&mut jobs, user);
     cms.ensure_generation(generation).await?;
     Ok(JobList {
         jobs,
-        maintenance_warning: harvest.maintenance_warning.clone(),
+        maintenance_warning: harvest.maintenance_warning(),
     })
 }
 #[tauri::command]
@@ -120,6 +121,7 @@ pub async fn harvest_job_action(
     ai: State<'_, AiService>,
 ) -> Result<(), CommandError> {
     let (user, generation) = cms.harvest_identity().await?;
+    harvest.wait_cleanup_for_session(&cms, generation).await?;
     // 重试和设置保存/入队共用锁，使获取配置快照与已确认的设置一致。
     let _lock = if matches!(action, Action::Retry) {
         Some(ai.operations.lock().await)
@@ -127,8 +129,8 @@ pub async fn harvest_job_action(
         None
     };
     cms.ensure_generation(generation).await?;
-    harvest.action(&app, &id, user, action).await?;
-    cms.ensure_generation(generation).await?;
+    // 写库与会话代际核对在 harvest.action 内部会话锁下原子完成，提交成功后不再二次误报会话变化。
+    harvest.action(&app, &id, user, generation, action).await?;
     Ok(())
 }
 
@@ -147,7 +149,7 @@ pub async fn harvest_select_source_tab(
     }
     let (user, generation) = cms.harvest_identity().await?;
     harvest
-        .select_source_tab(&app, &id, user, &target_id)
+        .select_source_tab(&app, &id, user, generation, &target_id)
         .await?;
     cms.ensure_generation(generation).await?;
     Ok(())

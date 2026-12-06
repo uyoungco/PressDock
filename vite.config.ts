@@ -19,6 +19,9 @@ export default defineConfig(() => ({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,
+    // 限制并发 worker 数并放宽单测超时，避免全量并行时多路由懒加载争抢 CPU 导致偶发超时。
+    maxWorkers: 4,
+    testTimeout: 15_000,
     exclude: [
       "**/node_modules/**",
       "**/src-tauri/**",

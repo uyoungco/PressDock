@@ -12,6 +12,11 @@ mod system;
 mod window_policy;
 use tauri::Manager;
 
+// 统一封装 generate_context!()，确保整个 crate 只展开一次，避免 macOS 下 _EMBED_INFO_PLIST 符号重定义。
+pub(crate) fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -27,24 +32,30 @@ pub fn run() {
         .manage(commands::DraftGate::default())
         .setup(|app| {
             let directory = app.path().app_data_dir()?;
-            let database = tauri::async_runtime::block_on(async {
+            // 合并前置数据库初始化、状态恢复与配置读取为单次 block_on；
+            // 历史过期清理下沉到 harvest::start 异步执行，避免阻塞主窗口首屏渲染。
+            #[cfg(feature = "android-demo")]
+            let (database, developer_mode, demo) = tauri::async_runtime::block_on(async {
                 tokio::fs::create_dir_all(&directory).await?;
-                database::Database::open(&directory.join("pressdock.db")).await
+                let database = database::Database::open(&directory.join("pressdock.db")).await?;
+                // 先恢复不确定状态，禁止启动后重发上次未记账的 CMS 写入。
+                database.harvest_recover().await?;
+                let developer_mode = database.harvest_settings().await?.options.developer_mode;
+                let demo = cms::demo::DemoCms::new(database.pool.clone()).await?;
+                Ok::<_, Box<dyn std::error::Error>>((database, developer_mode, demo))
             })?;
-            // 先恢复不确定状态再按设置清理，禁止启动后重发上次未记账的 CMS 写入。
-            tauri::async_runtime::block_on(database.harvest_recover())?;
-            let cleanup_warning = tauri::async_runtime::block_on(database.harvest_cleanup())
-                .err()
-                .map(|error| error.message);
-            let developer_mode = tauri::async_runtime::block_on(database.harvest_settings())?
-                .options
-                .developer_mode;
+            #[cfg(not(feature = "android-demo"))]
+            let (database, developer_mode) = tauri::async_runtime::block_on(async {
+                tokio::fs::create_dir_all(&directory).await?;
+                let database = database::Database::open(&directory.join("pressdock.db")).await?;
+                // 先恢复不确定状态，禁止启动后重发上次未记账的 CMS 写入。
+                database.harvest_recover().await?;
+                let developer_mode = database.harvest_settings().await?.options.developer_mode;
+                Ok::<_, Box<dyn std::error::Error>>((database, developer_mode))
+            })?;
             app.manage(window_policy::WindowPolicy(
                 std::sync::atomic::AtomicBool::new(developer_mode),
             ));
-            #[cfg(feature = "android-demo")]
-            let demo =
-                tauri::async_runtime::block_on(cms::demo::DemoCms::new(database.pool.clone()))?;
             app.manage(database);
             app.manage(ai::AiService::new()?);
             app.manage(settings_sync::runtime::SettingsSync::new()?);
@@ -52,10 +63,13 @@ pub fn run() {
             #[cfg(feature = "android-demo")]
             let cms = cms.with_demo(demo);
             app.manage(cms);
-            app.manage(harvest::HarvestService::new(cleanup_warning));
+            // 构造时即预置启动清理门控：早到的桥接或前端写请求会等待清理完成，
+            // 同时允许主窗口先创建再派发后台清理任务，避免首屏初始化争抢资源。
+            app.manage(harvest::HarvestService::new_pending_cleanup(None));
             #[cfg(target_os = "android")]
             platform::bind(app.handle());
-            // 本机桥接开箱即用；监听失败由设置页展示，不阻止桌面应用启动。
+            // 所有业务状态注册完成且清理门控就绪后再启动本机油猴桥接，杜绝启动窗口期的竞态；
+            // 监听失败由设置页展示，不阻止桌面应用启动。
             #[cfg(desktop)]
             app.manage(tauri::async_runtime::block_on(
                 harvest::bridge::Bridge::start(app.handle().clone()),
@@ -77,6 +91,7 @@ pub fn run() {
                     .on_page_load(|window, _| window_policy::apply(&window))
                     .build()?;
             }
+            // 主窗口创建完成后再派发异步历史清理与采集后台循环，进一步降低首屏竞争。
             #[cfg(any(desktop, target_os = "android"))]
             harvest::start(app.handle().clone());
             #[cfg(not(feature = "android-demo"))]
@@ -141,11 +156,12 @@ pub fn run() {
             commands::image_inspect,
             commands::image_process,
             commands::image_cancel,
+            commands::image_release,
             commands::image_export,
             commands::list_channel_image_presets,
             commands::save_channel_image_presets
         ])
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("error while building tauri application")
         .run(|app, event| {
             // 应用退出时释放本程序的 CDP 连接，用户浏览器及标签页继续保留。

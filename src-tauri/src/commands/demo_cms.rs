@@ -1,6 +1,6 @@
 //! 与正式 IPC 契约一致的演示处理器；所有数据操作委托给本机 DemoCms。
 use crate::{cms::*, error::CommandError};
-use tauri::State;
+use tauri::{State, ipc::Response};
 
 #[tauri::command]
 pub async fn cms_login(
@@ -21,12 +21,15 @@ pub async fn cms_restore_session(
 pub async fn cms_logout(
     cms: State<'_, CmsService>,
     harvest: State<'_, crate::harvest::HarvestService>,
+    jobs: State<'_, std::sync::Arc<crate::imaging::ImageJobs>>,
     database: State<'_, crate::database::Database>,
     gate: State<'_, super::DraftGate>,
 ) -> Result<LogoutResult, CommandError> {
     let _guard = gate.0.lock().await;
     harvest.stop();
+    // 必须先结束演示会话代际再清理图片缓存，避免并发完成中的 image_inspect 把旧图写回缓存。
     let result = cms.demo()?.logout().await?;
+    jobs.clear_sources();
     sqlx::query("DELETE FROM channel_edit_drafts")
         .execute(&database.pool)
         .await
@@ -50,8 +53,17 @@ pub async fn cms_list_promote_data(
 pub async fn cms_load_promote_image(
     url: String,
     cms: State<'_, CmsService>,
-) -> Result<PromoteImage, CommandError> {
-    Ok(cms.demo()?.image(url).await?)
+) -> Result<Response, CommandError> {
+    let image = cms.demo()?.image(url).await?;
+    if image.bytes.is_empty() {
+        return Err(CmsError::new("IMAGE_LOAD", "演示图片内容为空").into());
+    }
+    let meta = PromoteImageMeta {
+        mime_type: image.mime_type,
+        byte_size: image.byte_size,
+    };
+    let frame = crate::imaging::encode_frame(&meta, &image.bytes)?;
+    Ok(Response::new(frame))
 }
 #[tauri::command]
 pub async fn cms_get_promote_data(

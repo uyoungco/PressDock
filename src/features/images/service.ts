@@ -11,47 +11,45 @@ import {
 } from "./model";
 
 const active = new Map<string, AbortController>();
+let cachedSources = new WeakMap<Blob, string>();
+let imageTokens = new WeakMap<Blob, number>();
 const aborted = () => new ServiceError("IMAGE_CANCELLED", "图片处理已取消");
+function imageToken(image: Blob): number {
+  return imageTokens.get(image) ?? 0;
+}
+function retainOrReleaseSource(
+  image: Blob,
+  startToken: number,
+  signal: AbortSignal,
+  sourceId: string | undefined,
+) {
+  if (!sourceId) return;
+  // 若请求在途期间已被取消、换图或卸载释放，立即通知 Rust 回收刚写入的缓存。
+  if (signal.aborted || imageToken(image) !== startToken) {
+    void imagesIpc.release?.(sourceId).catch(() => undefined);
+    return;
+  }
+  cachedSources.set(image, sourceId);
+}
 onClientInvalidated(() => {
+  cachedSources = new WeakMap<Blob, string>();
+  imageTokens = new WeakMap<Blob, number>();
   for (const controller of active.values()) controller.abort();
+  void imagesIpc.release?.(null).catch(() => undefined);
 });
 
-export function blobFromBase64(data: string, type: string) {
-  const raw = atob(data);
-  return new Blob([Uint8Array.from(raw, (value) => value.charCodeAt(0))], {
-    type,
-  });
-}
-function read(image: Blob, signal: AbortSignal): Promise<string> {
+async function readBytes(
+  image: Blob,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
   if (!image.size || image.size > MAX_IMAGE_SIZE)
-    return Promise.reject(
-      new Error("请选择不超过 20 MiB 的静态 JPG、PNG 或 WebP 图片"),
-    );
-  if (signal.aborted) return Promise.reject(aborted());
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    const stop = () => reader.abort();
-    const cleanup = () => {
-      signal.removeEventListener("abort", stop);
-      reader.onload = reader.onerror = reader.onabort = null;
-    };
-    signal.addEventListener("abort", stop, { once: true });
-    reader.onload = () => {
-      const data = String(reader.result).split(",")[1];
-      cleanup();
-      resolve(data);
-    };
-    reader.onerror = () => {
-      cleanup();
-      reject(new Error("读取图片失败"));
-    };
-    reader.onabort = () => {
-      cleanup();
-      reject(aborted());
-    };
-    reader.readAsDataURL(image);
-  });
+    throw new Error("请选择不超过 20 MiB 的静态 JPG、PNG 或 WebP 图片");
+  if (signal.aborted) throw aborted();
+  const buffer = await image.arrayBuffer();
+  if (signal.aborted) throw aborted();
+  return new Uint8Array(buffer);
 }
+
 async function operation<T>(
   signal: AbortSignal | undefined,
   run: (id: string, signal: AbortSignal) => Promise<T>,
@@ -77,11 +75,7 @@ async function operation<T>(
     controller.signal.removeEventListener("abort", cancelNative);
   }
 }
-async function input(image: Blob, signal: AbortSignal) {
-  const dataBase64 = await read(image, signal);
-  if (signal.aborted) throw aborted();
-  return { dataBase64, mimeType: image.type };
-}
+
 function optionsWithPreset(
   options: ImageProcessOptions,
   preset: ImageProcessorPreset,
@@ -98,12 +92,30 @@ function optionsWithPreset(
   }
   return options;
 }
+
 export const imageService = {
-  inspect: (image: Blob, signal?: AbortSignal) =>
-    operation(signal, async (id, current) => {
-      const source = await input(image, current);
-      return imagesIpc.inspect(id, source);
-    }),
+  inspect: (image: Blob, signal?: AbortSignal) => {
+    const startToken = imageToken(image);
+    return operation(signal, async (id, current) => {
+      const bytes = await readBytes(image, current);
+      const inspection = await imagesIpc.inspect(id, bytes, image.type);
+      retainOrReleaseSource(image, startToken, current, inspection.sourceId);
+      return inspection;
+    });
+  },
+  release: (image?: Blob | null) => {
+    if (!image) {
+      cachedSources = new WeakMap<Blob, string>();
+      imageTokens = new WeakMap<Blob, number>();
+      void imagesIpc.release?.(null).catch(() => undefined);
+      return;
+    }
+    imageTokens.set(image, imageToken(image) + 1);
+    const sourceId = cachedSources.get(image);
+    if (!sourceId) return;
+    cachedSources.delete(image);
+    void imagesIpc.release?.(sourceId).catch(() => undefined);
+  },
   process: (
     image: Blob,
     options: ImageProcessOptions,
@@ -111,14 +123,42 @@ export const imageService = {
     signal?: AbortSignal,
   ) => {
     optionsWithPreset(options, preset);
+    const startToken = imageToken(image);
     return operation(signal, async (id, current) => {
-      const source = await input(image, current);
-      const output = await imagesIpc.process({
-        ...options,
-        jobId: id,
-        input: source,
-      });
-      const blob = blobFromBase64(output.dataBase64, output.mimeType);
+      const sourceId = cachedSources.get(image);
+      let output;
+      if (sourceId) {
+        try {
+          output = await imagesIpc.process({
+            ...options,
+            jobId: id,
+            sourceId,
+          });
+        } catch (reason) {
+          if (
+            reason instanceof ServiceError &&
+            reason.code === "IMAGE_CACHE_MISS"
+          ) {
+            cachedSources.delete(image);
+            const bytes = await readBytes(image, current);
+            output = await imagesIpc.process(
+              { ...options, jobId: id, mimeType: image.type },
+              bytes,
+            );
+          } else {
+            throw reason;
+          }
+        }
+      } else {
+        const bytes = await readBytes(image, current);
+        output = await imagesIpc.process(
+          { ...options, jobId: id, mimeType: image.type },
+          bytes,
+        );
+      }
+      // 缓存失效重传解码后，Rust 会返回新 sourceId；在此回填供后续调参复用。
+      retainOrReleaseSource(image, startToken, current, output.sourceId);
+      const blob = new Blob([output.dataBytes], { type: output.mimeType });
       if (
         output.mimeType !== IMAGE_MIMES[options.format] ||
         output.format !== options.format ||
@@ -143,12 +183,14 @@ export const imageService = {
     });
   },
   export: (result: ImageProcessorResult, signal?: AbortSignal) =>
-    operation(signal, async (id, current) =>
-      imagesIpc.export(
+    operation(signal, async (id, current) => {
+      const bytes = await readBytes(result.file, current);
+      return imagesIpc.export(
         id,
-        await input(result.file, current),
+        bytes,
+        result.file.type,
         result.format,
         result.file.name,
-      ),
-    ),
+      );
+    }),
 };
