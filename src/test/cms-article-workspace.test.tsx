@@ -19,6 +19,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ArticleTable } from "@/features/cms-articles/ArticleTable";
 import { ArticleFilters } from "@/features/cms-articles/ArticleFilters";
 import { EditorSheet } from "@/features/cms-articles/EditorSheet";
+import { previewHtml } from "@/features/cms-articles/preview-html";
 import {
   articleColumns,
   articleInput,
@@ -521,3 +522,48 @@ it.each(["成功", "失败"])(
     }
   },
 );
+
+it("独立的 previewHtml 模块会移除脚本、样式、class 和 id 并保留正文", () => {
+  const sanitized = previewHtml(
+    '<p id="a" class="x" style="color:red">正文</p><script>alert(1)</script><iframe src="https://example.com"></iframe>',
+  );
+  expect(sanitized).toBe("<p>正文</p>");
+});
+
+it("分类列表不包含当前文章分类时仍可安全渲染且切换有效分类正常更新", async () => {
+  const onChange = vi.fn();
+  render(
+    <MemoryRouter>
+      <TooltipProvider>
+        <EditorSheet
+          input={{
+            ...articleInput(article),
+            classId: 999,
+            className: "【演示】历史分类",
+          }}
+          classes={[
+            { id: 12, name: "国内" },
+            { id: 34, name: "科技" },
+          ]}
+          classesError={null}
+          retryClasses={vi.fn()}
+          onChange={onChange}
+          onClose={vi.fn()}
+          onSave={vi.fn()}
+          busy={false}
+          uploading={false}
+          onUploading={vi.fn()}
+          error={null}
+          onError={vi.fn()}
+        />
+      </TooltipProvider>
+    </MemoryRouter>,
+  );
+  await screen.findByRole("textbox", { name: "文章正文" });
+  const classTrigger = screen.getByRole("combobox", { name: "分类 *" });
+  await userEvent.click(classTrigger);
+  await userEvent.click(await screen.findByRole("option", { name: "科技" }));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ classId: 34, className: "科技" }),
+  );
+});

@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "image:qa": "node scripts/image-qa.mjs",
     "android:build": "node scripts/build-android.mjs",
     "android:build:demo": "node scripts/build-android.mjs --demo"
   },

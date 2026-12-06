@@ -801,3 +801,58 @@ async fn an_old_expired_response_does_not_clear_new_login() {
     assert!(service.authorize().await.is_ok());
     assert!(vault.secret.lock().unwrap().is_some());
 }
+
+#[tokio::test]
+async fn image_url_allowlist_evicts_least_recently_seen_entries_at_capacity() {
+    let server = MockServer::start().await;
+    login_routes(&server).await;
+    let url1 = format!("{}/img-1", server.uri());
+    let url2 = format!("{}/img-2", server.uri());
+    let url3 = format!("{}/img-3", server.uri());
+    for path_name in ["/img-1", "/img-2", "/img-3"] {
+        Mock::given(path(path_name))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("Content-Type", "image/png")
+                    .set_body_bytes(b"png".to_vec()),
+            )
+            .mount(&server)
+            .await;
+    }
+    Mock::given(path("/api/PromoteData"))
+        .and(query_param("current", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data":[{"Id":1,"TitlePic":url1,"TitlePic2":url2}],
+            "total":2,"current":1,"pageSize":10
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(path("/api/PromoteData"))
+        .and(query_param("current", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data":[{"Id":2,"TitlePic":url1,"TitlePic2":url3}],
+            "total":2,"current":2,"pageSize":10
+        })))
+        .mount(&server)
+        .await;
+
+    let mut service = CmsService::with_vault(server.uri(), Arc::new(TestVault::default())).unwrap();
+    service.allow_test_images();
+    service.login(credentials()).await.unwrap();
+    service.set_image_url_capacity(2).await;
+
+    service.list_data(query()).await.unwrap();
+    assert_eq!(service.image_url_count().await, 2);
+
+    // 第 2 页重复出现 url1 并新增 url3：url1 刷新活跃度，url2 因超限被淘汰。
+    let mut page2 = query();
+    page2.current = 2;
+    service.list_data(page2).await.unwrap();
+    assert_eq!(service.image_url_count().await, 2);
+    assert!(service.load_image(url1).await.is_ok());
+    assert!(service.load_image(url3).await.is_ok());
+    assert_eq!(
+        service.load_image(url2).await.err().unwrap().code,
+        "IMAGE_URL"
+    );
+}

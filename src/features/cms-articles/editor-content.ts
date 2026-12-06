@@ -4,10 +4,11 @@ import Image from "@tiptap/extension-image";
 import TextAlign from "@tiptap/extension-text-align";
 import { Placeholder } from "@tiptap/extensions";
 import { DOMParser as SchemaParser, DOMSerializer } from "@tiptap/pm/model";
-import DOMPurify from "dompurify";
+import { cleanHtml } from "./preview-html";
 import { CmsPagination, pageBreak } from "./editor-page-break";
 
 export { pageBreak } from "./editor-page-break";
+export { cleanHtml, previewHtml } from "./preview-html";
 const dimensions = ["width", "height", "max-width", "max-height"];
 const blocks = new Set([
   "P",
@@ -101,29 +102,6 @@ export const editorExtensions = [
   }),
 ];
 const schema = getSchema(editorExtensions);
-
-export function cleanHtml(html: string) {
-  return DOMPurify.sanitize(html, {
-    USE_PROFILES: { html: true },
-    FORBID_TAGS: [
-      "style",
-      "form",
-      "input",
-      "button",
-      "iframe",
-      "video",
-      "audio",
-    ],
-    ALLOW_DATA_ATTR: false,
-  });
-}
-
-export function previewHtml(html: string) {
-  // 保护模式只展示净化后的静态内容；历史样式不能覆盖抽屉或其他应用界面。
-  return DOMPurify.sanitize(cleanHtml(html), {
-    FORBID_ATTR: ["style", "class", "id"],
-  });
-}
 
 function wrapInline(parent: Element) {
   let paragraph: HTMLParagraphElement | null = null;

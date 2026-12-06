@@ -185,14 +185,16 @@ export function EditorSheet({
               label: item.name,
             }))}
             disabled={locked || !classes.length || !!classesError}
-            onValueChange={(value) =>
+            onValueChange={(value) => {
+              const id = Number(value);
+              const matched = classes.find((item) => item.id === id);
+              if (!matched) return;
               onChange({
                 ...input,
-                classId: Number(value),
-                className: classes.find((item) => item.id === Number(value))!
-                  .name,
-              })
-            }
+                classId: matched.id,
+                className: matched.name,
+              });
+            }}
           />
           {classesError && (
             <p role="alert">

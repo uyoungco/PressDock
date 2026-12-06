@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { isAndroid } from "@/lib/platform";
 import type { CmsArticleRow } from "@/types/cms-article";
-import { previewHtml } from "./editor-content";
+import { previewHtml } from "./preview-html";
 import type { ArticleReviewController } from "./use-article-review";
 
 const statuses = {

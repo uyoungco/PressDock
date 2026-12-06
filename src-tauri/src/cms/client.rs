@@ -6,7 +6,12 @@ use super::{
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::Mutex;
 
 #[path = "article_management.rs"]
@@ -53,12 +58,76 @@ impl CmsError {
     }
 }
 
+// 单次会话允许缓存的图片 URL 白名单上限，避免长会话翻页导致内存无界增长。
+const MAX_ALLOWED_IMAGE_URLS: usize = 10_000;
+
+struct BoundedUrlSet {
+    entries: HashMap<String, u64>,
+    order: VecDeque<(String, u64)>,
+    seq: u64,
+    capacity: usize,
+}
+
+impl Default for BoundedUrlSet {
+    fn default() -> Self {
+        Self::with_capacity(MAX_ALLOWED_IMAGE_URLS)
+    }
+}
+
+impl BoundedUrlSet {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            seq: 0,
+            capacity,
+        }
+    }
+
+    fn insert(&mut self, url: String) {
+        if self.capacity == 0 {
+            return;
+        }
+        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq;
+        self.entries.insert(url.clone(), seq);
+        self.order.push_back((url, seq));
+        while self.entries.len() > self.capacity {
+            let Some((oldest, oldest_seq)) = self.order.pop_front() else {
+                break;
+            };
+            if self.entries.get(&oldest).copied() == Some(oldest_seq) {
+                self.entries.remove(&oldest);
+            }
+        }
+        if self.order.len() > self.capacity.saturating_mul(2) {
+            self.order
+                .retain(|(entry, entry_seq)| self.entries.get(entry).copied() == Some(*entry_seq));
+        }
+    }
+
+    fn contains(&self, url: &str) -> bool {
+        self.entries.contains_key(url)
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.seq = 0;
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 #[derive(Default)]
 struct SessionState {
     generation: u64,
     credential: Option<Credential>,
     session: Option<AuthSession>,
-    image_urls: HashSet<String>,
+    image_urls: BoundedUrlSet,
 }
 
 pub struct CmsService {
@@ -100,6 +169,14 @@ impl CmsService {
     #[cfg(test)]
     pub(super) fn allow_test_images(&mut self) {
         self.images.allow_loopback_http = true;
+    }
+    #[cfg(test)]
+    pub(super) async fn set_image_url_capacity(&self, capacity: usize) {
+        self.state.lock().await.image_urls = BoundedUrlSet::with_capacity(capacity);
+    }
+    #[cfg(test)]
+    pub(super) async fn image_url_count(&self) -> usize {
+        self.state.lock().await.image_urls.len()
     }
 
     pub fn new(directory: &Path) -> Result<Self, reqwest::Error> {
