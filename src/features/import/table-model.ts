@@ -40,3 +40,40 @@ export const needsHarvestAttention = (job: HarvestJob) =>
 
 export type HarvestConfirmation =
   "confirmSubmitted" | "confirmNotSubmitted" | "delete";
+
+export interface HarvestJobCapabilities {
+  waitingUser: boolean;
+  canSelectTab: boolean;
+  canVerifySource: boolean;
+  canCancel: boolean;
+  canRetry: boolean;
+  canDelete: boolean;
+  canConfirmSubmission: boolean;
+}
+
+/** 桌面端与移动端共用的任务操作判断；各端自行决定按钮布局与归组。 */
+export function harvestJobCapabilities(
+  job: HarvestJob,
+): HarvestJobCapabilities {
+  const waitingUser = job.status === "waitingUser";
+  const canSelectTab =
+    waitingUser && job.sourceInteraction?.kind === "selectTab";
+  return {
+    waitingUser,
+    canSelectTab,
+    canVerifySource: waitingUser && !canSelectTab,
+    canCancel:
+      job.status === "queued" || job.status === "running" || waitingUser,
+    canRetry: ["failed", "interrupted", "cancelled", "waitingLogin"].includes(
+      job.status,
+    ),
+    canDelete: [
+      "succeeded",
+      "debugCompleted",
+      "failed",
+      "cancelled",
+      "interrupted",
+    ].includes(job.status),
+    canConfirmSubmission: job.status === "submissionUnknown",
+  };
+}

@@ -578,3 +578,30 @@ async fn atomic_session_write_prevents_logout_between_check_and_sqlite_commit() 
     assert_eq!(err.code, "SESSION_CHANGED");
     assert!(db.harvest_view(&job_id, user).await.is_ok());
 }
+
+#[tokio::test]
+async fn cleanup_readiness_transitions_from_starting_to_ready_without_blocking() {
+    let service = HarvestService::new_pending_cleanup(None);
+    assert!(!service.is_cleanup_done());
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("harvest-bridge-starting.db"))
+        .await
+        .unwrap();
+    service.cleanup_done.send_replace(true);
+    assert!(service.is_cleanup_done());
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let (job, _) = db
+        .harvest_enqueue(
+            1,
+            &EnqueueRequest {
+                id: id.clone(),
+                url: "https://baijiahao.baidu.com/s?id=after-cleanup-ready".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(job.id, id);
+    assert!(job.status == Status::Queued);
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSetAtom } from "jotai";
 import { useBusinessQuery, useQueryUser } from "@/hooks/use-business-query";
@@ -47,12 +47,17 @@ export function useMobileArticles(view: ArticleView) {
   const page = list.data ?? null;
   const loading = list.isPending;
   const error = list.error?.message ?? null;
+  const refetchList = list.refetch;
   const refresh = () => {
     actions.review.clearSelection();
-    void list.refetch().then((result) => {
+    void refetchList().then((result) => {
       if (!result.error) articleMemory.confirmReviewRefresh(view);
     });
   };
+  const refreshImagePermissions = useCallback(async () => {
+    await refetchList({ throwOnError: true });
+    articleMemory.confirmReviewRefresh(view);
+  }, [refetchList, view]);
   const actions = useArticleActions(view, classes, classesError, () => {
     void classQuery.refetch();
   });
@@ -124,6 +129,7 @@ export function useMobileArticles(view: ArticleView) {
     applied,
     fetching: list.isFetching,
     refresh,
+    refreshImagePermissions,
     page,
     error,
     viewport,

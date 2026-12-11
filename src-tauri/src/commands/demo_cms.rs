@@ -54,16 +54,7 @@ pub async fn cms_load_promote_image(
     url: String,
     cms: State<'_, CmsService>,
 ) -> Result<Response, CommandError> {
-    let image = cms.demo()?.image(url).await?;
-    if image.bytes.is_empty() {
-        return Err(CmsError::new("IMAGE_LOAD", "演示图片内容为空").into());
-    }
-    let meta = PromoteImageMeta {
-        mime_type: image.mime_type,
-        byte_size: image.byte_size,
-    };
-    let frame = crate::imaging::encode_frame(&meta, &image.bytes)?;
-    Ok(Response::new(frame))
+    super::promote_image_response(cms.demo()?.image(url).await?, "演示图片内容为空")
 }
 #[tauri::command]
 pub async fn cms_get_promote_data(

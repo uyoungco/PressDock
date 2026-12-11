@@ -20,6 +20,24 @@ import { ArticleTable } from "@/features/cms-articles/ArticleTable";
 import { ArticleFilters } from "@/features/cms-articles/ArticleFilters";
 import { EditorSheet } from "@/features/cms-articles/EditorSheet";
 import { previewHtml } from "@/features/cms-articles/preview-html";
+import type { SearchableSelectProps } from "@/components/common/SearchableSelect";
+
+let latestClassSelectChange: ((value: string) => void) | null = null;
+vi.mock("@/components/common/SearchableSelect", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@/components/common/SearchableSelect")
+    >();
+  return {
+    ...actual,
+    SearchableSelect: (props: SearchableSelectProps) => {
+      if (props.id === "cms-class") {
+        latestClassSelectChange = props.onValueChange;
+      }
+      return actual.SearchableSelect(props);
+    },
+  };
+});
 import {
   articleColumns,
   articleInput,
@@ -530,7 +548,8 @@ it("独立的 previewHtml 模块会移除脚本、样式、class 和 id 并保�
   expect(sanitized).toBe("<p>正文</p>");
 });
 
-it("分类列表不包含当前文章分类时仍可安全渲染且切换有效分类正常更新", async () => {
+it("分类选择回调收到已移除分类 ID 时安全返回且不调用 onChange，切换有效分类仍正常更新", async () => {
+  latestClassSelectChange = null;
   const onChange = vi.fn();
   render(
     <MemoryRouter>
@@ -560,6 +579,14 @@ it("分类列表不包含当前文章分类时仍可安全渲染且切换有效�
     </MemoryRouter>,
   );
   await screen.findByRole("textbox", { name: "文章正文" });
+  expect(latestClassSelectChange).toBeTypeOf("function");
+  expect(() => {
+    act(() => {
+      latestClassSelectChange?.("999");
+    });
+  }).not.toThrow();
+  expect(onChange).not.toHaveBeenCalled();
+
   const classTrigger = screen.getByRole("combobox", { name: "分类 *" });
   await userEvent.click(classTrigger);
   await userEvent.click(await screen.findByRole("option", { name: "科技" }));

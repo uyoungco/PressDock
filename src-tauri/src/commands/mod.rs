@@ -24,3 +24,18 @@ pub use system::*;
 
 mod harvest;
 pub use harvest::*;
+
+fn promote_image_response(
+    image: crate::cms::PromoteImage,
+    empty_message: &str,
+) -> Result<tauri::ipc::Response, crate::error::CommandError> {
+    if image.bytes.is_empty() {
+        return Err(crate::cms::CmsError::new("IMAGE_LOAD", empty_message).into());
+    }
+    let meta = crate::cms::PromoteImageMeta {
+        mime_type: image.mime_type,
+        byte_size: image.byte_size,
+    };
+    let frame = crate::imaging::encode_frame(&meta, &image.bytes)?;
+    Ok(tauri::ipc::Response::new(frame))
+}

@@ -13,7 +13,10 @@ import { useDataTable } from "@/hooks/use-data-table";
 import { useColumnPreferences } from "@/hooks/use-column-preferences";
 import type { DataTableColumnDef } from "@/lib/data-table";
 import { harvestStatus, type HarvestJob } from "@/features/import/contracts";
-import { importColumns as columnPreferences } from "@/features/import/table-model";
+import {
+  harvestJobCapabilities,
+  importColumns as columnPreferences,
+} from "@/features/import/table-model";
 import {
   ImportTitle,
   ImportStatus,
@@ -127,10 +130,11 @@ export function useImportTable({
         ...columnPreferences[2],
         header: "操作",
         meta: { label: "操作" },
-        cell: ({ row: { original: job } }) => (
-          <div className="flex flex-wrap gap-1">
-            {job.status === "waitingUser" &&
-              job.sourceInteraction?.kind === "selectTab" && (
+        cell: ({ row: { original: job } }) => {
+          const capabilities = harvestJobCapabilities(job);
+          return (
+            <div className="flex flex-wrap gap-1">
+              {capabilities.canSelectTab && (
                 <Button
                   variant="outline"
                   size="xs"
@@ -140,8 +144,7 @@ export function useImportTable({
                   选择标签页
                 </Button>
               )}
-            {job.status === "waitingUser" &&
-              job.sourceInteraction?.kind !== "selectTab" && (
+              {capabilities.canVerifySource && (
                 <>
                   <Button
                     variant="outline"
@@ -163,85 +166,78 @@ export function useImportTable({
                   </Button>
                 </>
               )}
-            {["queued", "running", "waitingUser"].includes(job.status) && (
-              <Button
-                variant="ghost"
-                size="xs"
-                disabled={busyId === job.id}
-                onClick={() => void act(job, "cancel")}
-              >
-                取消
-              </Button>
-            )}
-            {["failed", "interrupted", "cancelled", "waitingLogin"].includes(
-              job.status,
-            ) && (
-              <Button
-                variant="outline"
-                size="xs"
-                disabled={busyId === job.id}
-                onClick={() => void act(job, "retry")}
-              >
-                重试
-              </Button>
-            )}
-            {/* 仅终态显示删除；后端仍原子校验状态，避免与重试并发删除任务。 */}
-            {[
-              "succeeded",
-              "debugCompleted",
-              "failed",
-              "cancelled",
-              "interrupted",
-            ].includes(job.status) && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`${job.title || job.url}，更多操作`}
-                    disabled={busyId !== null}
-                  >
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => setConfirm({ job, action: "delete" })}
+              {capabilities.canCancel && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={busyId === job.id}
+                  onClick={() => void act(job, "cancel")}
+                >
+                  取消
+                </Button>
+              )}
+              {capabilities.canRetry && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  disabled={busyId === job.id}
+                  onClick={() => void act(job, "retry")}
+                >
+                  重试
+                </Button>
+              )}
+              {/* 仅终态显示删除；后端仍原子校验状态，避免与重试并发删除任务。 */}
+              {capabilities.canDelete && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`${job.title || job.url}，更多操作`}
+                      disabled={busyId !== null}
                     >
-                      删除记录
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-            {job.status === "submissionUnknown" && (
-              <>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  disabled={busyId === job.id}
-                  onClick={() =>
-                    setConfirm({ job, action: "confirmSubmitted" })
-                  }
-                >
-                  已核对：CMS 已添加
-                </Button>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  disabled={busyId === job.id}
-                  onClick={() =>
-                    setConfirm({ job, action: "confirmNotSubmitted" })
-                  }
-                >
-                  已核对：CMS 未添加
-                </Button>
-              </>
-            )}
-          </div>
-        ),
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => setConfirm({ job, action: "delete" })}
+                      >
+                        删除记录
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              {capabilities.canConfirmSubmission && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={busyId === job.id}
+                    onClick={() =>
+                      setConfirm({ job, action: "confirmSubmitted" })
+                    }
+                  >
+                    已核对：CMS 已添加
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={busyId === job.id}
+                    onClick={() =>
+                      setConfirm({ job, action: "confirmNotSubmitted" })
+                    }
+                  >
+                    已核对：CMS 未添加
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        },
       },
     ];
   }, [act, busyId, android, layout, openSourceTabs, setConfirm]);

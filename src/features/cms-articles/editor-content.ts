@@ -8,7 +8,6 @@ import { cleanHtml } from "./preview-html";
 import { CmsPagination, pageBreak } from "./editor-page-break";
 
 export { pageBreak } from "./editor-page-break";
-export { cleanHtml, previewHtml } from "./preview-html";
 const dimensions = ["width", "height", "max-width", "max-height"];
 const blocks = new Set([
   "P",

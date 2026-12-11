@@ -19,6 +19,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MaterialImage } from "@/features/channels/MaterialImage";
+import { ImagePermissionProvider } from "@/features/channels/ImagePermissionProvider";
 import { useAtomValue } from "jotai";
 import { channelFilterAtom } from "@/lib/query-runtime";
 import { MaterialTable } from "@/features/channels/MaterialTable";
@@ -236,6 +237,7 @@ function ChannelResults() {
     setSelected,
     listViewport,
     refresh,
+    refreshImagePermissions,
     actions,
     locked,
     end,
@@ -246,7 +248,7 @@ function ChannelResults() {
   const compact = useIsMobile();
   if (isAndroid() || compact)
     return (
-      <>
+      <ImagePermissionProvider onRefresh={refreshImagePermissions}>
         <Suspense
           fallback={
             <Skeleton aria-label="正在加载渠道素材" className="h-64 w-full" />
@@ -262,10 +264,10 @@ function ChannelResults() {
           }}
         />
         {actions.dialogs}
-      </>
+      </ImagePermissionProvider>
     );
   return (
-    <>
+    <ImagePermissionProvider onRefresh={refreshImagePermissions}>
       <section
         data-channel-workspace
         className="channel-workspace flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3"
@@ -594,6 +596,6 @@ function ChannelResults() {
         }}
       />
       {actions.dialogs}
-    </>
+    </ImagePermissionProvider>
   );
 }

@@ -14,7 +14,10 @@ import {
   type HarvestJob,
 } from "./contracts";
 import { importService } from "./service";
-import type { HarvestConfirmation } from "./table-model";
+import {
+  harvestJobCapabilities,
+  type HarvestConfirmation,
+} from "./table-model";
 
 function openSource(job: HarvestJob) {
   void importService
@@ -98,50 +101,43 @@ export function ImportActions({
   onSelect: (job: HarvestJob) => void;
   onConfirm: (job: HarvestJob, action: HarvestConfirmation) => void;
 }) {
-  const waiting = job.status === "waitingUser";
-  const terminal = [
-    "succeeded",
-    "debugCompleted",
-    "failed",
-    "cancelled",
-    "interrupted",
-  ].includes(job.status);
+  const capabilities = harvestJobCapabilities(job);
   return (
     <div className="import-actions flex flex-wrap items-center justify-end gap-1.5">
-      {waiting &&
-        (job.sourceInteraction?.kind === "selectTab" ? (
+      {capabilities.canSelectTab && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={() => onSelect(job)}
+        >
+          选择标签页
+        </Button>
+      )}
+      {capabilities.canVerifySource && (
+        <>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            aria-label={
+              job.sourceMode === "cdp" ? "打开浏览器标签页" : "打开来源窗口"
+            }
+            onClick={() => void onAction(job, "show")}
+          >
+            打开来源
+          </Button>
           <Button
             variant="outline"
             size="sm"
             disabled={disabled}
-            onClick={() => onSelect(job)}
+            onClick={() => void onAction(job, "resume")}
           >
-            选择标签页
+            验证完成，继续
           </Button>
-        ) : (
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={disabled}
-              aria-label={
-                job.sourceMode === "cdp" ? "打开浏览器标签页" : "打开来源窗口"
-              }
-              onClick={() => void onAction(job, "show")}
-            >
-              打开来源
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={disabled}
-              onClick={() => void onAction(job, "resume")}
-            >
-              验证完成，继续
-            </Button>
-          </>
-        ))}
-      {["queued", "running"].includes(job.status) && (
+        </>
+      )}
+      {capabilities.canCancel && !capabilities.waitingUser && (
         <Button
           variant="ghost"
           size="sm"
@@ -151,9 +147,7 @@ export function ImportActions({
           取消
         </Button>
       )}
-      {["failed", "interrupted", "cancelled", "waitingLogin"].includes(
-        job.status,
-      ) && (
+      {capabilities.canRetry && (
         <Button
           variant="ghost"
           size="sm"
@@ -163,7 +157,7 @@ export function ImportActions({
           重试
         </Button>
       )}
-      {job.status === "submissionUnknown" && (
+      {capabilities.canConfirmSubmission && (
         <>
           <Button
             variant="outline"
@@ -183,7 +177,7 @@ export function ImportActions({
           </Button>
         </>
       )}
-      {(waiting || terminal) && (
+      {(capabilities.waitingUser || capabilities.canDelete) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -200,12 +194,12 @@ export function ImportActions({
               <DropdownMenuItem onSelect={() => openSource(job)}>
                 打开原文
               </DropdownMenuItem>
-              {waiting && (
+              {capabilities.waitingUser && (
                 <DropdownMenuItem onSelect={() => void onAction(job, "cancel")}>
                   取消任务
                 </DropdownMenuItem>
               )}
-              {terminal && (
+              {capabilities.canDelete && (
                 <DropdownMenuItem
                   variant="destructive"
                   onSelect={() => onConfirm(job, "delete")}

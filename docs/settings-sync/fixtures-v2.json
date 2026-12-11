@@ -6189,6 +6189,28 @@
         ]
       },
       "expectedCode": "VALIDATION_FAILED"
+    },
+    {
+      "name": "missing target wins over invalid field value type on set",
+      "kind": "operation",
+      "input": {
+        "schemaVersion": 2,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "changes": [
+          {
+            "type": "set",
+            "target": {
+              "entity": "model",
+              "id": "demo-missing-model"
+            },
+            "field": "displayName",
+            "value": 123
+          }
+        ]
+      },
+      "expectedCode": "ENTITY_NOT_FOUND"
     }
   ]
 }

@@ -1,8 +1,8 @@
 use crate::{
     cms::{
         AuthSession, ChannelGroup, CmsError, CmsService, LoginRequest, LogoutResult,
-        MutationResult, PromoteImageMeta, PromoteInput, PromotePage, PromoteQuery, PromoteRecord,
-        UploadImage, UploadedImage,
+        MutationResult, PromoteInput, PromotePage, PromoteQuery, PromoteRecord, UploadImage,
+        UploadedImage,
     },
     error::CommandError,
 };
@@ -67,16 +67,7 @@ pub async fn cms_load_promote_image(
     url: String,
     cms: State<'_, CmsService>,
 ) -> Result<Response, CommandError> {
-    let image = cms.load_image(url).await?;
-    if image.bytes.is_empty() {
-        return Err(CmsError::new("IMAGE_LOAD", "图片内容为空").into());
-    }
-    let meta = PromoteImageMeta {
-        mime_type: image.mime_type,
-        byte_size: image.byte_size,
-    };
-    let frame = crate::imaging::encode_frame(&meta, &image.bytes)?;
-    Ok(Response::new(frame))
+    super::promote_image_response(cms.load_image(url).await?, "图片内容为空")
 }
 
 #[tauri::command]

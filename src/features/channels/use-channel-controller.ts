@@ -69,9 +69,13 @@ export function useChannelController() {
   const mutationRefresh = useRef<{ key: string; deleted: boolean } | null>(
     null,
   );
+  const refetchList = list.refetch;
   const refresh = () => {
     void invalidateBusinessQueries(client, businessKeys.channels(user));
   };
+  const refreshImagePermissions = useCallback(async () => {
+    await refetchList({ throwOnError: true });
+  }, [refetchList]);
   const actions = useChannelActions(
     applied,
     (deleted) => {
@@ -206,6 +210,7 @@ export function useChannelController() {
     setSelected,
     listViewport,
     refresh,
+    refreshImagePermissions,
     actions,
     locked,
     end,

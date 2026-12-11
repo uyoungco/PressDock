@@ -27,13 +27,12 @@ import { EditorPageMenu } from "./EditorPageMenu";
 import { insertionBoundary, readPagination } from "./editor-pagination";
 import { deletePageBreakAt } from "./editor-page-break";
 import {
-  cleanHtml,
   editorExtensions,
   pageBreak,
   parseCompatible,
   prepareHtml,
-  previewHtml,
 } from "./editor-content";
+import { cleanHtml, previewHtml } from "./preview-html";
 
 import { EditorToolbar } from "./EditorToolbar";
 import {

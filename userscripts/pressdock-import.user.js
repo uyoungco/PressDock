@@ -106,7 +106,10 @@
               finish(
                 result.code === "AUTH_EXPIRED"
                   ? "请先在 PressDock 中登录，再点击导入。"
-                  : result.message || "导入失败，请到 PressDock 查看连接状态。",
+                  : result.code === "BRIDGE_STARTING"
+                    ? result.message || "PressDock 正在启动，请稍后重试。"
+                    : result.message ||
+                      "导入失败，请到 PressDock 查看连接状态。",
                 true,
               );
               return;

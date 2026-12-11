@@ -852,7 +852,11 @@ async fn image_url_allowlist_evicts_least_recently_seen_entries_at_capacity() {
     assert!(service.load_image(url1).await.is_ok());
     assert!(service.load_image(url3).await.is_ok());
     assert_eq!(
-        service.load_image(url2).await.err().unwrap().code,
+        service.load_image(url2.clone()).await.err().unwrap().code,
         "IMAGE_URL"
     );
+
+    // 刷新第 1 页列表后，原被淘汰的图片许可重新登记，单图加载即可恢复。
+    service.list_data(query()).await.unwrap();
+    assert!(service.load_image(url2).await.is_ok());
 }

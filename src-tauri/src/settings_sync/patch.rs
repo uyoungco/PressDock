@@ -79,6 +79,9 @@ macro_rules! patch_fields {
     ($fields:ident for $row:ty { $($variant:ident($value:ty) => $wire:literal : $($member:ident).+),+ $(,)? }) => {
         enum $fields { $($variant($value)),+ }
         impl $fields {
+            fn has_field(field: &str) -> bool {
+                matches!(field, $($wire)|+)
+            }
             fn decode(field: &str, value: Value) -> Result<Self> {
                 match field {
                     $($wire => {
@@ -284,9 +287,12 @@ impl Target {
         let key = self.key();
         macro_rules! apply {
             ($fields:ident, $row:expr) => {{
-                let field_value = $fields::decode(field, value)?;
+                // 与 Worker 校验顺序保持一致：字段白名单 -> 重复变更 -> 目标存在 -> 字段值类型。
+                ensure($fields::has_field(field), UNKNOWN_FIELD.code)?;
                 touch(touched, key, field)?;
-                field_value.apply($row);
+                let row = $row;
+                let field_value = $fields::decode(field, value)?;
+                field_value.apply(row);
             }};
         }
         match self {

@@ -1,4 +1,12 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { isAndroid, isDemo } from "@/lib/platform";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Navigate, useSearchParams } from "react-router-dom";
@@ -23,6 +31,7 @@ import {
 import { DataTableColumnSettings } from "@/components/ui/data-table-column-settings";
 import { useColumnPreferences } from "@/hooks/use-column-preferences";
 import { MaterialImage } from "@/features/channels/MaterialImage";
+import { ImagePermissionProvider } from "@/features/channels/ImagePermissionProvider";
 import { ArticleTable } from "@/features/cms-articles/ArticleTable";
 import { useAtomValue, useSetAtom } from "jotai";
 import { RefreshCw } from "lucide-react";
@@ -109,12 +118,17 @@ function ArticleResults({ view }: { view: ArticleView }) {
     `cms-articles-${view}`,
     articleColumns,
   );
+  const refetchList = list.refetch;
   const refresh = () => {
     actions.review.clearSelection();
-    void list.refetch().then((result) => {
+    void refetchList().then((result) => {
       if (!result.error) articleMemory.confirmReviewRefresh(view);
     });
   };
+  const refreshImagePermissions = useCallback(async () => {
+    await refetchList({ throwOnError: true });
+    articleMemory.confirmReviewRefresh(view);
+  }, [refetchList, view]);
   const actions = useArticleActions(view, classes, classesError, () => {
     void classQuery.refetch();
   });
@@ -157,7 +171,7 @@ function ArticleResults({ view }: { view: ArticleView }) {
       });
   }, [page, list.isFetching, actions.busy, applied, totalPages, setParams]);
   return (
-    <>
+    <ImagePermissionProvider onRefresh={refreshImagePermissions}>
       <h1 className="sr-only">
         {
           {
@@ -344,6 +358,6 @@ function ArticleResults({ view }: { view: ArticleView }) {
         </DialogContent>
       </Dialog>
       {actions.dialogs}
-    </>
+    </ImagePermissionProvider>
   );
 }

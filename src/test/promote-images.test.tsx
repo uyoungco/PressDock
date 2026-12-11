@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PromoteImageCache, promoteImages } from "@/features/channels/images";
+import { ImagePermissionProvider } from "@/features/channels/ImagePermissionProvider";
 import { MaterialImage } from "@/features/channels/MaterialImage";
 import { cmsIpc } from "@/services/tauri/cms";
-import { invalidateClientRequests } from "@/services/tauri/client";
+import {
+  invalidateClientRequests,
+  ServiceError,
+} from "@/services/tauri/client";
 import { deferred } from "./cms-fixtures";
 import type { PromoteImagePayload } from "@/types/cms";
 
@@ -219,5 +223,96 @@ describe("共用图片组件", () => {
     view.unmount();
     expect(releaseNew).toHaveBeenCalledOnce();
     acquire.mockRestore();
+  });
+
+  it("收到 IMAGE_URL 后，点击单图重试会先刷新所属列表登记许可再恢复加载", async () => {
+    vi.stubGlobal(
+      "Image",
+      class {
+        naturalWidth = 280;
+        naturalHeight = 124;
+        onload?: () => void;
+        onerror?: () => void;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    let allowed = false;
+    const refreshList = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("列表刷新失败，请稍后再试"))
+      .mockImplementationOnce(async () => {
+        allowed = true;
+      });
+    vi.mocked(cmsIpc.image).mockImplementation(async () => {
+      if (!allowed)
+        throw new ServiceError(
+          "IMAGE_URL",
+          "仅可加载本次会话素材列表中的 HTTPS 图片",
+        );
+      return payload;
+    });
+    const view = render(
+      <ImagePermissionProvider onRefresh={refreshList}>
+        <MaterialImage url="https://test/evicted" label="主图" compact />
+      </ImagePermissionProvider>,
+    );
+
+    expect(
+      await screen.findByText("仅可加载本次会话素材列表中的 HTTPS 图片"),
+    ).toBeInTheDocument();
+    expect(refreshList).not.toHaveBeenCalled();
+
+    // 首次点击重试时若列表刷新失败，应保留权限失效标记，允许再次点击恢复。
+    await userEvent.click(screen.getByRole("button", { name: "重试主图" }));
+    expect(
+      await screen.findByText("列表刷新失败，请稍后再试"),
+    ).toBeInTheDocument();
+    expect(refreshList).toHaveBeenCalledTimes(1);
+    expect(cmsIpc.image).toHaveBeenCalledTimes(1);
+
+    // 二次点击重试时刷新所属列表成功登记许可，随后重新加载图片成功。
+    await userEvent.click(screen.getByRole("button", { name: "重试主图" }));
+    expect(await screen.findByRole("img")).toHaveAttribute(
+      "src",
+      expect.stringContaining("blob:"),
+    );
+    expect(refreshList).toHaveBeenCalledTimes(2);
+    expect(cmsIpc.image).toHaveBeenCalledTimes(2);
+    view.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it("非 IMAGE_URL 错误点击重试不会触发所属列表刷新", async () => {
+    vi.stubGlobal(
+      "Image",
+      class {
+        naturalWidth = 280;
+        naturalHeight = 124;
+        onload?: () => void;
+        onerror?: () => void;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    const refreshList = vi.fn(async () => {});
+    vi.mocked(cmsIpc.image)
+      .mockRejectedValueOnce(new ServiceError("IMAGE_LOAD", "网络超时"))
+      .mockResolvedValue(payload);
+    const view = render(
+      <ImagePermissionProvider onRefresh={refreshList}>
+        <MaterialImage url="https://test/network" label="主图" compact />
+      </ImagePermissionProvider>,
+    );
+
+    expect(await screen.findByText("网络超时")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "重试主图" }));
+    expect(await screen.findByRole("img")).toBeInTheDocument();
+    expect(refreshList).not.toHaveBeenCalled();
+    expect(cmsIpc.image).toHaveBeenCalledTimes(2);
+    view.unmount();
+    vi.unstubAllGlobals();
   });
 });

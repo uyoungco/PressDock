@@ -119,6 +119,24 @@ fn error(status: StatusCode, code: &'static str, message: &str) -> Response<Full
     json(status, CommandError::from(HarvestError::new(code, message)))
 }
 
+fn error_status(code: &str) -> StatusCode {
+    match code {
+        "AUTH_EXPIRED" => StatusCode::UNAUTHORIZED,
+        "SESSION_CHANGED" => StatusCode::CONFLICT,
+        "VALIDATION" => StatusCode::BAD_REQUEST,
+        "BRIDGE_STARTING" => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+fn starting_error() -> Response<Full<Bytes>> {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "BRIDGE_STARTING",
+        "PressDock 正在启动，请稍后重试",
+    )
+}
+
 async fn route(app: &AppHandle, request: Request<hyper::body::Incoming>) -> Response<Full<Bytes>> {
     // Host 精确匹配固定回环地址，阻止 DNS 重绑定；静态安装脚本也遵循此约束。
     if request.headers().get("host").and_then(|v| v.to_str().ok()) != Some(ADDRESS) {
@@ -198,27 +216,30 @@ async fn route(app: &AppHandle, request: Request<hyper::body::Incoming>) -> Resp
         }
     };
     let Some(harvest) = app.try_state::<HarvestService>() else {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "BRIDGE_STARTING",
-            "PressDock 正在启动，请稍后重试",
-        );
+        return starting_error();
     };
-    match harvest.enqueue(app, &request).await {
+    match harvest.enqueue_if_ready(app, &request).await {
         Ok(job) => json(
             StatusCode::OK,
             serde_json::json!({
                 "jobId": job.id, "status": job.status, "collectionDate": job.collection_date,
             }),
         ),
-        Err(err) => {
-            let status = match err.code {
-                "AUTH_EXPIRED" => StatusCode::UNAUTHORIZED,
-                "SESSION_CHANGED" => StatusCode::CONFLICT,
-                "VALIDATION" => StatusCode::BAD_REQUEST,
-                _ => StatusCode::INTERNAL_SERVER_ERROR,
-            };
-            json(status, CommandError::from(err))
-        }
+        Err(err) => json(error_status(err.code), CommandError::from(err)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_maps_starting_error_to_service_unavailable() {
+        assert_eq!(
+            error_status("BRIDGE_STARTING"),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        let response = starting_error();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }

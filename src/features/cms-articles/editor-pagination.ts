@@ -1,5 +1,5 @@
 import { DOMSerializer, type Node } from "@tiptap/pm/model";
-import { cleanHtml } from "./editor-content";
+import { cleanHtml } from "./preview-html";
 import { readPageBreaks } from "./editor-page-break";
 
 export { insertionBoundary } from "./editor-page-break";

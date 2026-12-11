@@ -80,6 +80,24 @@ impl HarvestService {
         changed(app);
         Ok(job)
     }
+    // 油猴桥接在启动清理尚未完成时立即返回可重试状态，避免等待超过油猴 10 秒超时。
+    #[cfg(any(desktop, test))]
+    pub(crate) async fn enqueue_if_ready(
+        &self,
+        app: &AppHandle,
+        request: &EnqueueRequest,
+    ) -> Result<Job, HarvestError> {
+        if !self.is_cleanup_done() {
+            return Err(HarvestError::new(
+                "BRIDGE_STARTING",
+                "PressDock 正在启动，请稍后重试",
+            ));
+        }
+        self.enqueue(app, request).await
+    }
+    pub(crate) fn is_cleanup_done(&self) -> bool {
+        *self.cleanup_done.borrow()
+    }
     #[cfg(test)]
     pub(crate) fn new(maintenance_warning: Option<String>) -> Self {
         Self::with_cleanup_gate(maintenance_warning, true)

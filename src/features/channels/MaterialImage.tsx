@@ -1,28 +1,44 @@
 import { useEffect, useRef, useState } from "react";
 import { ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ServiceError } from "@/services/tauri/client";
+import {
+  useImagePermissionRefresh,
+  type RefreshImagePermission,
+} from "./image-permission";
 import { promoteImages, imageByteSize, type ImageLease } from "./images";
 
 export function MaterialImage({
   url,
   compact = false,
   onPreview,
+  onRefreshPermission,
   label = "素材图片",
   density = "default",
 }: {
   url: string | null;
   compact?: boolean;
   onPreview?: () => void;
+  onRefreshPermission?: RefreshImagePermission;
   label?: string;
   density?: "default" | "table" | "thumbnail";
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const contextRefresh = useImagePermissionRefresh();
+  const refreshPermission = onRefreshPermission ?? contextRefresh;
+  const refreshPermissionRef = useRef(refreshPermission);
+  refreshPermissionRef.current = refreshPermission;
   const [near, setNear] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const [retry, setRetry] = useState<{
+    url: string;
+    count: number;
+    refreshPermission: boolean;
+  } | null>(null);
   const [result, setResult] = useState<{
     url: string;
     image?: ImageLease;
     error?: string;
+    permissionExpired?: boolean;
   } | null>(null);
   useEffect(() => {
     if (!globalThis.IntersectionObserver) {
@@ -45,24 +61,44 @@ export function MaterialImage({
     if (!near || !url) return;
     let active = true;
     let lease: ImageLease | undefined;
+    const shouldRefresh =
+      retry?.url === url &&
+      retry.refreshPermission &&
+      !!refreshPermissionRef.current;
     setResult(null);
-    void promoteImages
-      .acquire(url)
-      .then((image) => {
+    void (async () => {
+      if (shouldRefresh) {
+        try {
+          await refreshPermissionRef.current?.();
+        } catch (error: unknown) {
+          if (active)
+            setResult({
+              url,
+              error: error instanceof Error ? error.message : "图片加载失败",
+              permissionExpired: true,
+            });
+          return;
+        }
+        if (!active) return;
+      }
+      try {
+        const image = await promoteImages.acquire(url);
         if (!active) {
           image.release();
           return;
         }
         lease = image;
         setResult({ url, image });
-      })
-      .catch((error: unknown) => {
+      } catch (error: unknown) {
         if (active)
           setResult({
             url,
             error: error instanceof Error ? error.message : "图片加载失败",
+            permissionExpired:
+              error instanceof ServiceError && error.code === "IMAGE_URL",
           });
-      });
+      }
+    })();
     return () => {
       active = false;
       lease?.release();
@@ -145,7 +181,13 @@ export function MaterialImage({
               type="button"
               className="underline"
               aria-label={`重试${label}`}
-              onClick={() => setRetry((value) => value + 1)}
+              onClick={() =>
+                setRetry((previous) => ({
+                  url,
+                  count: (previous?.url === url ? previous.count : 0) + 1,
+                  refreshPermission: Boolean(current.permissionExpired),
+                }))
+              }
             >
               重试
             </button>
