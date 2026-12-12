@@ -594,3 +594,100 @@ it("分类选择回调收到已移除分类 ID 时安全返回且不调用 onCha
     expect.objectContaining({ classId: 34, className: "科技" }),
   );
 });
+
+it("桌面编辑台默认全屏，标题位于右侧文章信息，左侧仅显示正文并支持分页大纲与底栏页码跳转", async () => {
+  function Editor() {
+    const [input, setInput] = useState(articleInput(article));
+    return (
+      <MemoryRouter>
+        <TooltipProvider>
+          <EditorSheet
+            view="quality"
+            input={input}
+            classes={[{ id: 1, name: "社会" }]}
+            classesError={null}
+            retryClasses={vi.fn()}
+            onChange={setInput}
+            onClose={vi.fn()}
+            onSave={vi.fn()}
+            busy={false}
+            uploading={false}
+            onUploading={vi.fn()}
+            error={null}
+            onError={vi.fn()}
+          />
+        </TooltipProvider>
+      </MemoryRouter>
+    );
+  }
+  render(<Editor />);
+  const body = await screen.findByRole("textbox", { name: "文章正文" });
+  const bodyPanel = document.getElementById("article-body-panel")!;
+  const infoPanel = document.getElementById("article-info-panel")!;
+  const titleInput = screen.getByLabelText("标题 *");
+
+  // 标题位于右侧文章信息内，左侧仅保留正文区，不渲染全屏切换按钮
+  expect(infoPanel).toContainElement(titleInput);
+  expect(bodyPanel).not.toContainElement(titleInput);
+  expect(bodyPanel).toContainElement(body);
+  expect(
+    screen.queryByRole("button", { name: /全屏/ }),
+  ).not.toBeInTheDocument();
+
+  // 切换三图槽位，激活第二张图详情条
+  await userEvent.click(screen.getByRole("button", { name: "第二张图" }));
+  expect(
+    document.getElementById("cms-titlePic2")?.closest("[data-active]"),
+  ).toHaveAttribute("data-active", "true");
+
+  // 右侧切换到分页大纲，展示 2 页结构并可点击定位正文
+  const inspectorToggle = within(infoPanel).getByRole("button", {
+    name: /分页大纲/,
+  });
+  await userEvent.click(inspectorToggle);
+  expect(within(infoPanel).getByText("第 01 页")).toBeVisible();
+  expect(within(infoPanel).getByText("第 02 页")).toBeVisible();
+  await userEvent.click(within(infoPanel).getByText("第 02 页"));
+  expect(body).toHaveFocus();
+
+  // 底栏快捷跳转胶囊存在且可触发定位
+  await userEvent.click(screen.getByRole("button", { name: /^P1 ·/ }));
+  expect(body).toHaveFocus();
+});
+
+it("文章表格空图使用静音占位且格式化 ISO 时间，未分发记录显示短横线", () => {
+  const quietRow = {
+    ...article,
+    id: 8109,
+    newsTime: "2026-11-09T10:24:00",
+    commentRecommand: "",
+    commentPromote: [],
+  };
+  function QuietList() {
+    const preferences = useColumnPreferences(
+      "cms-articles-quality",
+      articleColumns,
+    );
+    return (
+      <TooltipProvider>
+        <ArticleTable
+          rows={[quietRow]}
+          preferences={preferences}
+          view="quality"
+          layout="wide"
+          busy={false}
+          onEdit={edit}
+          onPromote={promote}
+          onPreview={preview}
+        />
+      </TooltipProvider>
+    );
+  }
+  render(<QuietList />);
+  expect(screen.queryByText("暂无图片")).not.toBeInTheDocument();
+  expect(
+    screen.getByLabelText("文章 8109 第 1 张图未设置"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("11-09 10:24")).toBeVisible();
+  expect(screen.getByTitle("暂无分发记录")).toHaveTextContent("—");
+});

@@ -72,13 +72,14 @@ export function MaterialForm({
     null,
   );
   const mobile = useIsMobile();
+  const androidMobile = isAndroid() || mobile;
   const sheet = presentation === "channel-sheet" && !isAndroid() && !mobile;
   const image = useMaterialImage(
     edit.input,
     busy,
     onChange,
     onUploading,
-    isAndroid() || sheet,
+    isAndroid() || sheet || mobile,
   );
   const Root = sheet ? Sheet : Dialog;
   const Content = sheet ? SheetContent : DialogContent;
@@ -86,30 +87,40 @@ export function MaterialForm({
   const Title = sheet ? SheetTitle : DialogTitle;
   const Description = sheet ? SheetDescription : DialogDescription;
   const Footer = sheet ? SheetFooter : DialogFooter;
-  // 共用弹窗保持原顺序；渠道桌面抽屉在下方按编辑任务分组。
-  const fields: (keyof PromoteInput)[] = isAndroid()
-    ? [
-        "title",
-        "channel",
-        "subChannel",
-        "publishDate",
-        "titlePic",
-        "titlePic2",
-        "smallText",
-        "writer",
-        "url",
-      ]
-    : [
-        "channel",
-        "subChannel",
-        "publishDate",
-        "url",
-        "title",
-        "titlePic",
-        "titlePic2",
-        "smallText",
-        "writer",
-      ];
+  const mobileGroups = [
+    {
+      title: "标题与摘要",
+      fields: ["title", "smallText"] as const,
+      pictures: false,
+    },
+    {
+      title: "配图",
+      fields: ["titlePic", "titlePic2"] as const,
+      pictures: true,
+    },
+    {
+      title: "目标渠道与日期",
+      fields: ["channel", "subChannel", "publishDate"] as const,
+      pictures: false,
+    },
+    {
+      title: "来源信息",
+      fields: ["writer", "url"] as const,
+      pictures: false,
+    },
+  ];
+  // 共用弹窗保持原顺序；渠道桌面抽屉和移动端按编辑任务分组。
+  const fields: (keyof PromoteInput)[] = [
+    "channel",
+    "subChannel",
+    "publishDate",
+    "url",
+    "title",
+    "titlePic",
+    "titlePic2",
+    "smallText",
+    "writer",
+  ];
   const mobileLabels: Record<keyof PromoteInput, string> = {
     channel: "渠道",
     subChannel: "子渠道",
@@ -123,22 +134,29 @@ export function MaterialForm({
   };
   const renderField = (field: keyof PromoteInput) => {
     const label =
-      isAndroid() || sheet
+      androidMobile || sheet
         ? mobileLabels[field]
         : field[0].toUpperCase() + field.slice(1);
     const picture = field === "titlePic" || field === "titlePic2";
     return (
-      <Field key={field}>
+      <Field
+        key={field}
+        className={cn(
+          androidMobile &&
+            picture &&
+            "rounded-xl border bg-muted/20 p-2.5 gap-2",
+        )}
+      >
         <FieldLabel htmlFor={`material-${field}`}>
           {["channel", "title", "titlePic"].includes(field) ? "* " : ""}
           {label}
         </FieldLabel>
-        {(isAndroid() || sheet) && picture && (
+        {(androidMobile || sheet) && picture && (
           <div
             className={
-              sheet
-                ? "flex flex-wrap items-center gap-2"
-                : "flex items-center gap-3"
+              androidMobile
+                ? "flex flex-col gap-2"
+                : "flex flex-wrap items-center gap-2"
             }
           >
             <MaterialImage
@@ -147,7 +165,13 @@ export function MaterialForm({
               url={edit.input[field]}
               label={label}
             />
-            <Button asChild variant="outline" disabled={busy || image.working}>
+            <Button
+              asChild
+              variant="outline"
+              size={androidMobile ? "sm" : "default"}
+              className={androidMobile ? "w-full" : undefined}
+              disabled={busy || image.working}
+            >
               <label htmlFor={`material-${field}-file`}>
                 {edit.input[field] ? "更换图片" : "选择图片"}
               </label>
@@ -158,9 +182,9 @@ export function MaterialForm({
         {channels && (field === "channel" || field === "subChannel") ? (
           <SearchableSelect
             className={cn(
-              (isAndroid() || sheet || field === "subChannel") && "w-full",
+              (androidMobile || sheet || field === "subChannel") && "w-full",
             )}
-            wrapLabels={sheet}
+            wrapLabels={sheet || androidMobile}
             portalContainer={portalContainer}
             id={`material-${field}`}
             value={edit.input[field] ?? ""}
@@ -197,12 +221,38 @@ export function MaterialForm({
           <Textarea
             id={`material-${field}`}
             value={edit.input[field] ?? ""}
-            rows={sheet ? 3 : undefined}
+            rows={sheet || androidMobile ? 3 : undefined}
             disabled={busy}
             onChange={(e) =>
               onChange({ ...edit.input, [field]: e.target.value })
             }
           />
+        ) : field === "title" && androidMobile ? (
+          <div className="flex flex-col gap-2">
+            <Textarea
+              id={`material-${field}`}
+              rows={2}
+              value={edit.input[field] ?? ""}
+              disabled={busy}
+              onChange={(e) =>
+                onChange({ ...edit.input, [field]: e.target.value })
+              }
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {[...(edit.input.title ?? "").trim()].length} 字
+              </span>
+              <TitleOptimizer
+                title={edit.input.title}
+                content={edit.input.smallText ?? ""}
+                disabled={busy || image.working}
+                titleInputId="material-title"
+                onAdopt={(nextTitle) =>
+                  onChange({ ...edit.input, title: nextTitle })
+                }
+              />
+            </div>
+          </div>
         ) : (
           <div className="flex items-start gap-2">
             <Input
@@ -225,14 +275,15 @@ export function MaterialForm({
                 onChange({ ...edit.input, [field]: e.target.value })
               }
             />
-            {/* Android 复用标题服务；采用只回填表单，保存素材才提交 CMS。 */}
             {field === "title" && (
               <TitleOptimizer
                 title={edit.input.title}
                 content={edit.input.smallText ?? ""}
                 disabled={busy || image.working}
                 titleInputId="material-title"
-                onAdopt={(title) => onChange({ ...edit.input, title })}
+                onAdopt={(nextTitle) =>
+                  onChange({ ...edit.input, title: nextTitle })
+                }
               />
             )}
           </div>
@@ -245,7 +296,7 @@ export function MaterialForm({
             aria-label={`上传 ${label}`}
             disabled={busy || image.working}
             className={
-              isAndroid() || sheet
+              androidMobile || sheet
                 ? "sr-only"
                 : "block max-w-full text-xs file:mr-3 file:rounded-md file:border file:bg-secondary file:px-3 file:py-2"
             }
@@ -324,7 +375,9 @@ export function MaterialForm({
               </p>
             )}
             {channels?.loading && <p role="status">正在读取渠道配置…</p>}
-            <FieldGroup className={sheet ? "gap-5" : undefined}>
+            <FieldGroup
+              className={sheet || androidMobile ? "gap-4" : undefined}
+            >
               {sheet
                 ? [
                     {
@@ -354,7 +407,26 @@ export function MaterialForm({
                       </FieldGroup>
                     </FieldSet>
                   ))
-                : fields.map(renderField)}
+                : androidMobile
+                  ? mobileGroups.map((section) => (
+                      <FieldSet
+                        key={section.title}
+                        className="gap-3 rounded-xl border bg-card p-3.5"
+                      >
+                        <FieldLegend variant="label" className="mb-0 text-xs">
+                          {section.title}
+                        </FieldLegend>
+                        <FieldGroup
+                          className={cn(
+                            "gap-3",
+                            section.pictures && "grid grid-cols-2 items-start",
+                          )}
+                        >
+                          {section.fields.map(renderField)}
+                        </FieldGroup>
+                      </FieldSet>
+                    ))
+                  : fields.map(renderField)}
             </FieldGroup>
             {(error || image.error) && (
               <p role="alert" className="text-sm text-destructive">

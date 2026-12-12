@@ -1,303 +1,68 @@
-# PressDock
+# PressDock Blueprint
 
-跨平台新闻编辑工作空间（News Editorial Workspace），面向渠道素材管理、稿件整理、图片处理与发布流程。桌面端已连接新闻后台登录、素材增删改、图片上传和当前页排序，并提供本地图片处理与可配置的 AI 标题优化；支持内置 WebView / 浏览器 CDP 文章采集、持久队列和 CMS 自动添加；原有本地稿件保留演示标识，正式发布状态尚未核验。
+## System Overview
 
-## 技术栈
+PressDock 是一个跨平台新闻编辑工作空间（News Editorial Workspace），覆盖 **Windows / macOS 桌面端**、**Android 移动端（正式版与离线演示版）**、**独立 Cloudflare Workers + D1 全局配置同步服务**以及**浏览器油猴一键导入脚本**。系统围绕渠道素材管理、CMS 文章管理与三级审核、TipTap 富文本保护模式编辑与手动/AI 语义分页、外部网页采集（内置 WebView / 浏览器 CDP / 油猴本机桥接）、无落盘本地图片处理与子渠道预设门禁、可配置双协议 AI 网关及跨设备加密配置同步构建。
 
-Tauri 2、React 19、TypeScript 6、Vite 8、shadcn/ui（下拉选择使用 Base UI，其余组件使用 Radix）、Dice UI Data Table（Radix / Nova，TanStack Table 9）、Tailwind CSS 4、Jotai、React Router、Lucide、Zod、Rust、Tokio、SQLx 0.9 和 SQLite。实际解析版本以 package-lock.json / src-tauri/Cargo.lock 为准。
+完整架构设计与全栈技术红线请参阅：
 
-## 环境与启动
+- **项目架构与设计文档**：[docs/designs/architecture.md](./docs/designs/architecture.md)
+- **技术约束与系统不变量手册**：[docs/designs/technical-constraints.md](./docs/designs/technical-constraints.md)
 
-- Node.js 24、npm、稳定版 Rust，安装 rustfmt / clippy。
-- Windows：MSVC C++ 编译工具、Windows SDK、WebView2。
-- macOS：Xcode Command Line Tools；Intel 与 Apple Silicon 由对应架构构建。
+### 核心技术栈
 
-```powershell
-cd D:\Project\PressDock
-npm ci
-npm run tauri dev
-```
+- **前端**：React 19、TypeScript 6、Vite 8、React Router 7（Hash 路由）、Tailwind CSS 4、shadcn/ui（Radix UI + Base UI Select）、TanStack Table 9、TanStack Query 5、Jotai 3、TipTap 3、Zod 4、DOMPurify、Lucide。
+- **原生后端**：Tauri 2、Rust（Edition 2024）、Tokio、SQLx 0.9（bundled SQLite + 14 步迁移）、Reqwest、Hyper、tokio-tungstenite（CDP）、image / oxipng / exoquant / webp / lcms2、aes-gcm、keyring（桌面）与 Android Kotlin `PlatformPlugin`（AndroidKeyStore + SAF）。
+- **边缘配置同步**：Cloudflare Workers、Cloudflare D1、Wrangler 4、TypeScript 6、Web Crypto（AES-256-GCM / HMAC-SHA-256）。
+- 实际锁定版本以 `package-lock.json` 与 `src-tauri/Cargo.lock` 为准。
 
-仅预览登录界面：`npm run dev`，打开 `http://localhost:1420`。纯浏览器不提供工作区或真实登录入口；使用 `npm run tauri dev` 进入桌面端。桌面草稿保存于应用数据目录的 SQLite。当前机器的 Rust 位于 `.tools`，启动脚本自动识别，不需要全局 PATH；其他机器使用正常安装的 Rust。
+## Subdirectories & System Boundaries
 
-## 已实现
+- **前端应用 (`src/`)**：[./src/README.md](./src/README.md) - React 19 SPA 源码根、13 个领域特性模块、8 个懒加载页面、共享组件、查询运行时与前端唯一类型化 IPC 边界。
+- **Tauri / Rust 原生后端 (`src-tauri/`)**：[./src-tauri/README.md](./src-tauri/README.md) - 61 个类型化 Tauri 命令、SQLx SQLite 持久化与 14 步迁移、CMS 集成与离线 Demo 源、网页采集流水线、无落盘图像处理引擎、AI 双协议网关、全局配置同步运行时、PhotoCraft 独立窗口与 Android 原生插件。
+- **Cloudflare 边缘配置同步 (`workers/`)**：[./workers/README.md](./workers/README.md) - 独立部署的 `pressdock-settings-sync` Worker 与 D1 迁移（协议 v2），提供跨设备全局配置初始化、差分合并、密文存储与只读 CMS 鉴权。
+- **构建与评测脚本 (`scripts/`)**：[./scripts/README.md](./scripts/README.md) - Tauri / Android 跨平台构建包装、本地工具链配置、本机隔离图片验收服务与 AI 正文整理/分页离线评测脚本。
+- **浏览器油猴扩展 (`userscripts/`)**：[./userscripts/README.md](./userscripts/README.md) - 面向 `baijiahao.baidu.com` / `mbd.baidu.com` 的 closed Shadow DOM 浮动导入按钮，匿名向本机 `127.0.0.1:18765` 提交采集 URL。
 
-- 整个工作区的登录保护、当前用户、退出和系统凭据库会话恢复；密码不保存，令牌不进入前端或 localStorage。
-- 渠道素材真实筛选、服务端分页、详情、新增、修改、删除、图片上传和拖动排序；列表列顺序对齐 Web，独立双图列显示实际文件大小及解码尺寸，操作列固定，单图失败可重试。
-- ArticleId、Url、LandUrl 通过系统浏览器打开，支持链接复制；外链协议限制为 HTTP/HTTPS。
-- 使用 Jotai + TanStack Query 在本次运行内缓存业务列表及已提交筛选、页码和每页条数；离开返回、已访问分页往返直接复用数据，完全退出应用后重新加载。重置清空条件并保留每页条数。
-- 工作台真实业务概览：本机当前账号当天正式采集任务、进行中及需处理数量、CMS 三级待审核总数与最近采集记录；支持刷新、分级审核入口、紧凑布局和窄窗记录卡。已按确认的设计更新统计层级、状态点、统计口径弹窗及快捷入口，见[工作台设计实施记录](artifacts/dashboard-implementation-2026-11-10/README.md)。
-- 可复用图片处理组件：左侧拖动 / 键盘裁剪及缩放查看，右侧逐字段预设锁定；Rust 编码 JPG / PNG / WebP，严格核对实际尺寸、格式和体积上限，系统另存为且不覆盖已有文件。
-- 可折叠桌面导航、移动抽屉布局、Hash 路由、浅色 / 深色 / 跟随系统，主题与导航偏好持久化。
-- 类型化 IPC、Rust 应用信息及数据库健康检查、统一 Toast 错误反馈。
-- SQLx 迁移、原始素材与草稿分表、历史列表读取、重复启动不覆盖既有稿件。
-- Cloudflare Workers + D1 全局设置：登录后冷启动读取一次，保存字段差量并加密持久补传，AI 密钥落入原生安全凭据库；主题、历史保留天数和采集来源方式等本机偏好不上传。正式库已由指定电脑初始化，其他客户端不自动导入旧设置。永久拒绝时可确认保留待传副本，完全退出后重启采用云端配置。实测范围与待验项目见[交付与验收记录](docs/cloudflare-d1-settings-step3-8-qa-2026-11-07.md)。
-- Android 启动读取失败已增加 CMS 鉴权的有界重试和缓存回退重试能力；错误码、原证书覆盖安装和真机验证见[修复记录](docs/android-settings-startup-fix-2026-11-07.md)。
-- 顶部缓存通知条和系统设置均提供“手动同步”：先补传待传修改，再读取最新云端配置，无需重启；临时补传失败时保留待传修改并尝试读取。未保存设置须先保存或取消编辑，采集设置会等待自动保存；同步期间设置暂停编辑，完成后更新已打开的设置。启动仍只自动读取一次，返回前台和网络恢复不会额外拉取；演示模式不执行云端同步。
-- 前端与 Rust 测试、ESLint、Prettier、Windows/macOS CI。
+## Global Invariants
 
-## 核心目录
+- **严格五层调用链路**（`[src/services/tauri/client.ts:invokeCommand]`、`[src-tauri/src/commands/mod.rs]`）：所有业务数据流必须遵循 `UI -> 业务服务 -> 类型化 IPC -> Rust -> SQLx / 外部网关`，前端页面与组件禁止直接调用 `invoke` 或访问 SQL；除 6 个免会话非认证命令（`get_app_info`、`health_check`、`ai_cancel`、`image_cancel`、`image_release`、`open_photocraft`）与 3 个认证生命周期命令（`cms_login`、`cms_restore_session`、`cms_logout`）外，其余业务命令均强制验证 CMS 会话（`channel_draft_*` 通过 `DraftGate` 与 `draft_user()` 绑定账号，其余关键读写复核后置代际守卫）。
+- **原文与草稿不可逆分离**（`[src-tauri/migrations/0001_initial.sql:drafts.source_id]`、`[src-tauri/src/harvest/store.rs:Database::harvest_save_raw]`）：本地 `source_articles` / `drafts` 1:1 分表且 `ON CONFLICT DO NOTHING`；采集原文检查点不可覆盖；CMS 富文本编辑器对不兼容 HTML 自动降级为只读保护模式保全原文，未改动文档原样回传初始字节。
+- **零涉密外泄与最小存储原则**（`[src-tauri/src/cms/models.rs:Credential]`、`[src-tauri/src/ai/models.rs:SaveProviderRequest]`、`[src-tauri/src/error.rs:redact]`）：CMS 令牌与 AI 密钥仅驻留原生安全凭据库（桌面 Keyring / AndroidKeyStore），单向流入、永不经 IPC 回传前端或写入 `localStorage`；所有诊断与调试事件经 `redact` 强制脱敏。
+- **写操作防重发与演示隔离**（`[src-tauri/src/cms/review.rs:CmsService::review_write]`、`[src-tauri/src/harvest/worker/mod.rs:outcome_status]`、`[src/services/cms/mock.ts:MockCmsAdapter.publishArticle]`）：所有 CMS 写请求与采集提交禁用自动重试，网络不确定异常统一映射 `CMS_WRITE_UNCONFIRMED` / `SubmissionUnknown` 交由人工核对；演示数据必须带 `isDemo` / `[演示]` 标识，旧本地发布接口恒返回 `NOT_CONFIGURED`，绝不模拟真实发布成功。
+- **会话代际与并发锁序**（`[src/services/tauri/client.ts:invokeCommand]`、`[src-tauri/src/settings_sync/runtime.rs:SettingsSync]`、`[src-tauri/src/settings_sync/local/secure.rs:LocalStore::credential_guard]`）：跨账号/登出通过前端 `sessionEpoch` 与后端 `generation` 同步作废在途请求与缓存；配置同步严格遵守 `startup -> upload -> ai.operations -> gate` 锁序与 OS 文件锁，7 源引用 GC 防止误删活跃凭据。
+- **窗口与能力最小权限边界**（`[src-tauri/build.rs:main]`、`[src-tauri/capabilities/default.json]`、`[src-tauri/capabilities/android.json]`）：61 个命令 ACL 仅绑定 `main` 窗口（Android 裁剪 7 项桌面专属权限）；采集来源 WebView 无业务 IPC 权限；PhotoCraft 窗口仅放行 13 条精确静态白名单路径；油猴桥接仅监听 `127.0.0.1:18765` 且禁 CORS。
 
-```text
-src/
-  app/                     路由与 Provider
-  atoms/                   Jotai 状态
-  components/{ui,common,layout}/
-  layouts/                 桌面 / 移动布局
-  pages/                   工作区与登录页面
-  features/                业务模型与服务
-  services/{tauri,cms,storage}/
-  types/ constants/ hooks/ styles/ test/
-src-tauri/
-  capabilities/ migrations/
-  src/{commands,database,cms,ai,harvest,system,imaging}/
-scripts/                   本地工具链适配
-workers/settings-sync/     独立 Cloudflare 配置服务、D1 迁移与检查
-docs/                      架构、开发、Android 计划
-.github/workflows/         跨平台 CI
-```
+## Global Side Effects
 
-## 检查与构建
+- **本地持久化与原生凭据库**：在应用数据目录维护 SQLite 数据库及 WAL 文件、`<db>.settings-sync.lock` 文件锁、`cms-session-disabled` 非涉密禁用标记，并读写操作系统钥匙串（Windows Credential Manager / macOS Keychain）或 AndroidKeyStore / `noBackupFilesDir`。
+- **受控外部网络通信**：仅通过 Rust / Worker 与固定新闻后台 `https://newsadmin.nccontrol.com.cn`、用户配置的 AI 提供商接口、来源站（`baijiahao.baidu.com` / `mbd.baidu.com`）、Cloudflare D1 同步 Worker（开发/正式隔离）及会话白名单 HTTPS 图片源通信；本地监听 `127.0.0.1:18765`（桌面油猴桥接）或连接本机浏览器 CDP。
+- **浏览器存储与系统交互**：前端 `localStorage` 仅持久化主题、侧边栏展开及表格列偏好；业务缓存仅驻留内存（TanStack Query + Jotai + 代理图片 LRU）。原生层按用户显式触发调用系统浏览器外链、系统另存为 / Android SAF（独占创建不覆盖）及独立 PhotoCraft 窗口。
 
-```powershell
-npm run lint
-npm test
-node --test scripts/pagination-eval.test.mjs
-node --test scripts/build-android.test.mjs
-npm run build
-npm run format:check
-. .\scripts\use-local-rust.ps1
-cd src-tauri
-cargo fmt --check
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
-cd ..
-npm run tauri build
-```
+## System Verification
 
-Windows 安装包输出到 `src-tauri/target/release/bundle/`（MSI / NSIS）；macOS 生成 app / dmg。当前未配置签名、公证、自动发布或自动更新；未签名产物用于开发测试，正式分发前需配置组织标识和签名。
+### 环境要求与启动
 
-无需安装即可运行 Windows 程序：双击 `D:\Project\PressDock\src-tauri\target\release\pressdock.exe`。修改代码后重新执行 `npm run tauri build`；开发时可直接运行 `npm run tauri dev`。
+- Node.js `>= 24`、npm `>= 11`、稳定版 Rust（含 `rustfmt` / `clippy`）。
+- Windows：MSVC C++ 编译工具、Windows SDK、WebView2；macOS：Xcode Command Line Tools；Android：JDK 与 Android SDK/NDK。
+- 桌面开发启动：`npm ci && npm run tauri dev`（纯浏览器 `npm run dev` 仅预览登录页，不提供完整工作区）。
 
-## 开发边界
+### 验证与构建命令
 
-素材导入通过内置 WebView 真实采集并自动创建 CMS 文章，不经正文预览或编辑确认；任务、原文和提交结果保存在 SQLite。旧本地稿件的“发布”页面仍返回未配置错误，本次不把文章创建结果当作正式发布。文章管理提供真实 CMS 查询、富文本编辑及添加到渠道素材。原文独立保存，正文、任务数据和密钥不写入 localStorage。
-
-## 业务列表缓存
-
-渠道素材、四类文章、采集记录及工作台／发布管理使用同一个 QueryClient；按账号、业务类型、完整筛选和分页区分缓存。查询恢复以已提交筛选为准，显式 URL 优先；Android 文章筛选另外保留当前类别尚未搜索的输入，直到退出或换号。渠道和分类选项也在业务页面间共享；系统设置中的模型、模板和图片预设列表暂不迁移。
-
-缓存仅在内存中保留，不写入 localStorage 或数据库；窗口重新聚焦、网络恢复及停留时间不会触发刷新。点击“刷新”、相同条件再次搜索或失败后的“重试”会主动请求；刷新期间保留已有列表，失败显示错误并允许重试。素材增删改／排序、文章修改／转素材及后台采集状态通知会使相关缓存失效，当前显示的查询更新，其他查询下次访问更新。采集通知在离开页面后继续监听并合并连续刷新；日期选择在运行内恢复，当天视图跨日跟随今天。
-
-登录失效暂停查询并保留筛选和编辑草稿，重新登录后更新失效数据；显式退出或换号清空业务缓存及筛选，旧请求不能回填新会话。工作台复用当天采集查询和 CMS 三级待审核查询（第一页，每页 10 条，统计使用服务端 total）；采集统计及最近列表排除开发调试任务，跨日跟随今天，进入采集页时定位当天。各查询独立报错，刷新失败保留旧数据并提示，缺少任一级数据不显示审核合计。发布管理继续使用历史本地文章查询并保留演示边界。
-
-## 表格列配置
-
-表格列显隐、鼠标 / 触控调整列宽及页面独立偏好的使用说明见 [Data Table](docs/data-tables.md)；渠道排序或保存期间锁定列配置。
-
-## 素材采集与自动添加
-
-桌面素材导入采用紧凑工作区：链接输入、日期和记录合并，记录独立滚动；按工作区实际宽度切换三列表格与窄窗卡片，保留已有列宽偏好。Android 沿用原有布局和前台采集行为；截图与检查结果见[素材导入紧凑版验收](docs/import-compact-ui-qa-2026-11-06.md)。
-
-### 油猴一键导入
-
-先在日常浏览器安装 Tampermonkey（油猴），启动并登录 PressDock，在“系统设置 → 采集与 AI 处理 → 油猴一键导入”点击“安装油猴脚本”，在系统浏览器中确认安装。若默认浏览器没有安装油猴，可将 `http://127.0.0.1:18765/pressdock-import.user.js` 复制到装有油猴的浏览器打开；也可在油猴管理面板新建脚本，粘贴 [独立脚本](userscripts/pressdock-import.user.js) 的完整内容并保存。浏览器如提示需要允许用户脚本，请按油猴提示开启。
-
-安装后，`baijiahao.baidu.com` 和 `mbd.baidu.com` 顶层页面右下角显示“导入 PressDock”。点击只发送当前文章链接，不读取正文或站点登录信息；无需连接码、配对或手动配置获取方式。网页收到持久化确认后提示“已加入采集队列”，不表示文章已添加到 CMS 或正式发布。任务沿用软件已保存的 WebView / CDP、AI 和开发者模式配置，最终结果、验证继续及失败重试均在“素材导入”的采集记录中操作。
-
-同链接沿用现有记录，不重复入队；已有成功、失败、取消、调试完成或提交结果待确认的记录，会显示相应提示。请求超时不自动重发，再次点击沿用本次请求 ID；刷新网页后的再次导入仍按来源链接去重。软件未运行时先启动软件，未登录时先登录，再重新点击。
-
-桌面端自动监听 `127.0.0.1:18765`，退出后关闭；不监听局域网，不开放 CORS，不设口令。导入接口为 `POST /api/v1/harvest`，JSON 请求 `{ "id": "UUID", "url": "文章链接" }`，要求 `X-PressDock-Client: userscript-v1`，最大请求体 16 KiB。成功返回 `{ "jobId", "status", "collectionDate" }`，失败返回 `{ "code", "message" }`；不提供远程控制、正文或凭据读取接口。端口被占用时原有采集仍可使用，设置区显示连接失败原因；释放端口后重启软件即可恢复。
-
-### 软件内导入
-
-桌面端登录后进入“素材导入”，粘贴 `baijiahao.baidu.com` 或 `mbd.baidu.com` 文章链接，点击“开始采集”或按回车。链接先保存为本地任务，入队后可继续输入；一个后台 worker 依次采集、调用后台格式化、执行启用的自动处理，最后直接添加到 CMS。离开页面任务继续，完全退出应用后停止。
-
-输入框下显示标题、状态、操作三列；标题或未获取标题时的 URL 单行显示，超出列宽显示省略号，悬停查看完整内容，点击始终通过系统浏览器打开原文。状态使用颜色区分：已添加到 CMS 为翠绿色，排队、处理中及等待验证或登录为黄色，失败及提交结果待确认为红色，调试完成、取消和中断保留中性色，适配浅色与深色主题。右侧固定操作列默认宽度 280px，支持调整列宽，按钮空间不足时换行；删除、重试、取消、验证继续、打开来源窗口和 CMS 结果核对按钮均按任务状态显示在操作列。默认按当前账号显示当天入队的记录，可选择日期查看历史。跨日完成的任务仍归入队当天。状态先保存后刷新；相同账号、任务模式和保留期内的相同来源链接定位已有记录，重试更新原记录，不再次入队。已添加、调试完成、失败、取消和中断记录可在操作列点击“删除”并确认；删除只清理本地记录及无引用的采集原文，CMS 文章保留。同链接删除后可重新采集并再次提交，提交结果待确认的记录须先核对。
-
-“系统设置 → 采集与 AI 处理”分别配置 AI 判断分类、AI 生成标签、AI 生成摘要和 AI 自动分页，默认依次为关、开、开、关。元数据处理模型仅用于分类、标签和摘要；分页共用分页助手的默认文章分页模板、绑定模型和页长参数，设置区显示配置及入口。普通设置与历史保留天数停止修改 500 毫秒后自动保存，切换标签或离开页面时补存，新任务入队前等待保存完成；失败保留修改并阻止本次入队。开发者模式仍独立即时保存。开关、分页提示词、绑定模型 ID 和页长参数在入队时固定，重试复用快照；密钥仍从系统凭据库读取。摘要对应 `smallText`，关闭时保留后台简介。所有 AI 项关闭时不请求 AI；关闭 AI 分页仍会采全来源网站后续页。
-
-元数据 AI 请求未填写模型输出上限时默认使用 8192 token，已填写的上限优先；输出额度包含推理 token。Responses 接口因额度耗尽截断时提示增加上限，内容过滤、生成失败或其他未完成状态分别提示实际原因；未完成文本不用于更新元数据，不自动重试。采集 AI 请求仍以 60 秒为限，失败保留后台结果。
-
-AI 自动分页在后台格式化及元数据处理后执行，复用编辑器分页助手的 V9 语义校验和 Rust 页长规划（默认最少 100、目标 240、最多 400 字）。正文、空白、格式、图片和链接从本地节点保留，模型只返回编号；图片图注、标题首段、引语和来源受保护。纯图片保持单页，不调用分页模型；嵌套分页或无法安全处理的 HTML 回退。输出仍使用 `<p>[!--empirenews.page--]</p>`。模板缺失、超时或结果无效时完整保留分页前排版并提示继续导入，不自动重试；取消、会话失效及存储错误仍停止任务。升级移除旧正文整理与本地分页开关，新 AI 分页对设置和历史任务均默认关闭；已有原文和处理结果保留。
-
-优质文章分页规律、AI 语义分页提示词及 DeepSeek 真实测试记录见 [分页调研与提示词](docs/ai-pagination/README.md)。该调研包含独立评估工具；文章编辑器和素材导入均调用共用的 V9 分页服务，调研评估工具保留为独立对照。
-
-“系统设置 → 采集与 AI 处理 → 素材获取方式”提供“内置 WebView”（默认）与“浏览器 CDP”。获取方式、浏览器和连接地址沿用 500 毫秒自动保存；新任务入队及旧任务重试前会等待保存完成。新任务固定入队时的获取配置，运行中的任务不受切换影响；手动重试只更新获取配置，AI、分页及开发者模式沿用原快照，已保存的完整原文和处理结果继续复用。旧配置和旧任务默认使用 WebView，无需迁移表结构。
-
-CDP 连接用户已经打开的 Chrome 或 Microsoft Edge，复用其中的登录状态。选择浏览器后，将“数据目录或 CDP 地址”留空即可读取稳定版浏览器数据目录中的 `DevToolsActivePort`；Windows 从 `%LOCALAPPDATA%` 下的 `Google/Chrome/User Data`、`Microsoft/Edge/User Data` 查找，macOS 从 `~/Library/Application Support/Google/Chrome`、`~/Library/Application Support/Microsoft Edge` 查找。也可手动填写包含该文件的数据目录、文件本身、`http://127.0.0.1:9222` / `/json/version` 或浏览器级 `ws://127.0.0.1:9222/devtools/browser/...`；支持 HTTPS、WSS、`~` 及环境变量，不接受 `/devtools/page/` 标签页地址。调试连接直连浏览器，网页沿用浏览器自身的网络设置。
-
-在浏览器中打开 `chrome://inspect/#remote-debugging` 或 `edge://inspect/#remote-debugging`，勾选“允许此浏览器实例进行远程调试”，保持浏览器打开，开始采集时允许浏览器的连接请求。Chrome 需要 144 或更新版本；找不到选项时到对应浏览器的 `settings/help` 更新。参见 [Chrome 官方指引](https://developer.chrome.com/blog/chrome-devtools-mcp-debug-your-browser-session)和 [Edge 官方指引](https://learn.microsoft.com/en-us/microsoft-edge/web-platform/devtools-mcp-server)。配置错误或连接拒绝会显示失败原因，修改配置后点击任务“重试”。
-
-CDP 优先读取同 URL 的已有标签页，不刷新页面；匹配忽略 `#` 片段，保留查询参数。多个标签页匹配时，任务显示“等待选择标签页”，在操作列打开选择弹窗核对标题及 URL；关闭弹窗保留等待，可稍后重选或取消。无匹配页时在浏览器的默认持久会话中新建后台标签页。同一连接会记住重定向后的页面，复用前核对实际地址。正文等待 30 秒仍未就绪时激活标签页；完成登录/验证后点击“验证完成，继续”，直接重读当前页，不重新导航。浏览器断线、标签页关闭或会话断开会结束任务并允许重试。首屏和来源后续分页均使用所选获取方式；取消及完成只分离本程序的调试会话，退出/换号释放连接，保留用户浏览器与标签页。
-
-内置采集窗口属于应用自己的 WebView，不继承日常 Chrome/Edge 登录。正常采集不抢焦点，等待正文 30 秒后仍未就绪会显示来源窗口；完成登录/验证后在操作列点击“验证完成，继续”，应用会带上已登录会话重新打开本任务链接；也可取消本篇。Windows 使用持久数据目录，macOS 14+ 使用固定数据存储标识，更旧版本由 WebKit 回退默认持久存储。来源窗口没有业务 IPC 权限。隐藏窗口的站点兼容性与各平台登录持久化仍需实机核验。
-
-来源最多 30 页，单次 DOM 回调最多 10 MiB，合并原文最多 16 MiB；不完整、缺标题或采集取消时不提交。后续页失败会保留已采内容检查点。分类启用时读取后台真实分类名称，不照搬旧提示词存在冲突的名称表；读取失败保留默认分类 1。
-
-历史保留时间默认永久，可设 1～36500 天，包含启动当天；保存后下次启动清理过期的成功、调试完成、失败、取消记录。未完成、中断和提交结果待确认的任务保留，已有编辑草稿引用的原文不删除。清理不操作 CMS，也不清除来源站登录。
-
-应用重启后原账号的排队任务可以继续；已在采集/AI 阶段的任务标为中断，手动重试，避免重复付费。提交请求发出后超时、取消或应用退出，标为“提交结果待确认”，不会自动重发。请先到 CMS 核对，再用操作列中的核对按钮标记已添加或未添加；标记未添加后仍须手动重试。退出/换号立即停止旧任务，其他账号不会接管它的队列。“已添加到 CMS”只表示后台接受，不等同于正式发布。
-
-## 采集开发者模式
-
-在“系统设置 → 采集与 AI 处理”开启“开发者模式”（该开关即时保存），在主窗口按 F12 打开 DevTools，查看 Console。默认关闭，开发构建和桌面 release 构建均编入 DevTools 支持；F12 只打开，工具窗口自行关闭。采集来源窗口不开放此命令。关闭模式时所有业务窗口禁用浏览器原生右键菜单，开启后恢复；该菜单规则立即跟随已保存开关生效。主窗口文章正文的“插入分页符”自定义菜单不受开发者模式影响；保存、上传及只读期间仍不可用，来源窗口与 iframe 不享有此例外。
-
-**仅影响保存后新入队的任务；已有正常任务仍会提交 CMS。** 模式固定在任务快照中，重试不改变模式；关闭设置也不会补交已有调试任务。调试任务仍访问来源站、调用 CMS FormatContent 和分类查询、执行启用的 AI，因此仍需要登录与模型配置，AI 请求可能产生费用。
-
-调试任务保存原文、处理结果和最终 payload，跳过 Article 创建及提交意图，最终显示“调试完成，未提交 CMS”。正常与调试模式分别去重，关闭开发者模式后重新输入调试过的链接可创建正常任务；同模式仍定位已有记录。调试完成记录使用现有历史保留规则。
-
-日志按任务 ID、尝试次数、步骤和时间分组，输出完整业务输入/结果、提示词与模型响应、各页 HTML、校验/回退、缓存复用及最终 payload，失败默认展开打印错误链、JavaScript 堆栈、HTTP 状态和脱敏的业务错误响应，超限会说明正文不完整；不包含认证凭据或请求头。监听挂在工作区，切换页面继续打印，并核对当前账号。日志只在 Console，不新增日志表或 localStorage 存储；状态、原文和处理结果仍按现有规则持久保存。详细行为见[采集开发者模式](docs/harvest-developer-mode.md)。
-
-## 文章管理
-
-“文章管理”分组含优质文章、一级/二级/三级待审核文章，默认进入优质文章。完整迁移各级筛选和服务端分页，默认 50 条，支持 10、20、30、50、100、200、500 条；查询按页面分别恢复，顶部搜索查询文章标题。桌面默认“新闻内容、配图、分发记录、操作”四列，聚合标题及元信息、三图和推荐记录，常规行约 72px；低频条件进入“更多筛选”，点击搜索才提交。保留列 ID、存储键、显式显隐及列宽，恢复默认使用新组合；列表按实际区域宽度收拢分发列或切换卡片，额外宽列只在列表内滚动。
-
-仅保留编辑，以及优质文章的“添加到渠道素材”。编辑使用右侧抽屉和 Tiptap，支持三图、标签、分类、摘要、作者、来源及 HTML 正文；元数据单独修改或正文撤销到初始状态时保留原始正文。正文保留分页标记和图注；遇到表格、嵌入内容或未支持样式时保护原文，显示只读预览，仍可修改元数据。转素材使用真实渠道配置及独立的文章 Id / Publishdate 协议，成功不表示正式发布。原“内容编辑”和本地单篇草稿读写已移除，历史 SQLite 数据及工作台/发布只读列表保留。
-
-正文工具栏上传和粘贴截图、图片文件、Base64 图文均复用 CMS 图片上传接口，仅支持 JPG、PNG、WebP，单张最大 20 MiB。网页右键复制的单图同时包含图片文件和远程 HTML 时上传一次并替换地址；整段图文中的远程图片保留原地址。上传期间锁定编辑、保存和关闭，完成后整次插入支持撤销/重做；单张失败保留文字和成功图片并提示单独补贴，纯图片全部失败保留原文及选区。图片上传后仍需保存修改才关联文章，不自动重试或删除已上传文件。
-
-文章的主图、第二张图和第三张图在桌面及 Android 均先处理后上传：选择文件，或聚焦对应地址框粘贴图片，会打开与渠道素材共用的图片处理器。默认保留原尺寸和格式，可自由设置裁剪、输出尺寸、格式及体积上限；确认后仅上传处理结果并回填目标地址，仍需保存修改才关联文章。取消保留原地址，失败保留结果供手动重试；处理中及上传中锁定编辑、保存和关闭。正文图片沿用原有流程，图片 URL 和文本粘贴不受影响。实现、浏览器验收及两端构建范围见[文章配图处理验收](docs/article-image-processing-qa-2026-11-14.md)。
-
-单图粘贴会清理浏览器附带的网页外观样式，保留图片尺寸和段落对齐，避免颜色、字距等无关样式阻止图片上传；图文混排和历史正文继续执行完整的兼容检查。
-
-正文工具栏支持分页助手：点击打开独立弹框，显示页码、字数和逐页预览。桌面正文首屏可见，文章信息位于右侧，可收起；1100px 及以下改用页签，切换保留同一个编辑器。标题、工具栏与保存栏固定，正文和文章信息各自滚动。分页助手使用页码目录与预览分栏，窄屏目录改为横向页签，导航、分页操作及底栏保持可达。定位正文会关闭弹框并跳转到对应页。插入分页符会在选区末尾所在顶层内容块之后分页，不拆段、不替换选中文字；列表、引用、代码块整体处理，图片后的图注保持同页，禁止新建空页和连续分页。可删除分页点或与上一页合并，均可整次撤销和重做。
-
-“AI 生成分页”使用默认分页模板及其绑定模型判断语义关系，再由本地算法计算页长，生成只读预览；应用后替换现有分页，可一次撤销恢复。正文变化后旧初稿失效，取消不修改正文；初稿保留文字、图片和格式。关闭按钮、Esc 或点击遮罩均仅关闭助手并丢弃未应用初稿，保留已应用修改；仍需保存修改才写入 CMS。嵌套分页保留预览并暂停分页调整，保护模式仍只读。分页显示和预览操作不改变保存内容，沿用 `[!--empirenews.page--]` 和现有 CMS 保存链路。
-
-分页校样线右侧的“删除分页”按钮可直接移除该分页；也可在下一页开头按 Backspace，或在上一页末尾按 Delete。删除保留前后正文的段落和格式，可单独撤销/重做，不会露出原始分页标记。只读或存在嵌套分页时禁止删除，仍需“保存修改”才写入 CMS。
-
-文章编辑弹框内按 Ctrl+S 保存当前修改，成功后关闭弹框，失败保留输入。正文获得焦点时，按 F8 或 Ctrl+Shift+Enter 快速插入分页符，沿用工具栏的分页规则并支持撤销/重做；Ctrl+Enter 和 Shift+Enter 仍为换行。桌面端也可在正文右击，选择“插入分页符”，在所点段落或顶层内容块之后分页，独立于原光标位置；图片与后续图注保持同页，不拆段、不替换选中文字。文末、已有分页旁、嵌套分页或无法定位时菜单项置灰。Escape 只关闭菜单，正文变化或编辑状态失效时自动关闭；Android 保留原有长按选择和工具栏操作。保存、上传期间禁止重复操作，输入法组合和长按重复按键不触发；源码、链接、图片预览和分页助手等子弹框不触发外层快捷操作。
-
-工具栏“HTML 源码”可查看当前待保存的完整 HTML，并在弹窗中编辑。应用时执行净化和兼容校验，不支持的内容保留在弹窗中并提示原因；临时图片地址须改用正文粘贴或上传。应用成功后返回富文本正文，可整次撤销和重做，仍需保存修改才写入 CMS。取消或关闭弹窗不改变正文；保护模式仅允许查看和复制源码。
-
-Android 正式配置开放相同四类文章功能，使用卡片列表、全屏筛选和固定分页栏；取消筛选保留尚未提交的条件。各类别分别恢复查询、列表位置和一份运行内存草稿。编辑页分“基本信息 / 正文”，切换不重建编辑器；正文常显样式、加粗、图片上传和分页助手，其余命令在“更多”。分页助手和 HTML 源码使用全屏工作区，生成、应用和关闭操作固定在底部，保存文章才提交 CMS。此次桌面紧凑改版保留 Android 分支，验收见[文章紧凑版记录](docs/articles-compact-ui-qa-2026-11-06.md)。
-
-手机返回或离开编辑时可继续、保留草稿或放弃；重新进入须显式继续编辑，打开另一篇前先处理已有草稿。草稿只留在当前进程内存，失效后同账号重新登录可恢复，显式退出、换号或重启清除，不使用文章 SQLite 草稿或 localStorage。分页和转素材 AI 标题缺配置时可保留草稿进入设置，返回原类别与查询后继续，不恢复 AI 请求。设置返回来源仅额外接受四个 `articles/…` 类别，非法值回渠道。原生演示包隐藏文章入口，直接访问说明暂未支持；本轮 ego 使用标识清晰的浏览器内存替身，详见[文章移动端验收](docs/android-articles-qa.md)。
-
-接口契约、状态映射及验收边界详见[文章管理接口说明](docs/cms-articles-api.md)。线上写请求仅核实契约，尚未使用测试数据实写验证。
-
-桌面和 Android 的一、二、三级待审核文章现支持单条审核、当前页勾选及批量审核，同意和拒绝均需确认，拒绝无需填写原因。手机使用顶部选择条、底部审核栏与批量核对面板，桌面显示选中行与稿件清单。存在未保存文章或转素材草稿时须先保存或明确放弃；提交期间锁定操作，逐篇展示结果。结果待确认时须先刷新核对，不自动重试；不推断发布成功。`editor` 角色及优质文章页隐藏审核入口。接口、隔离浏览器验收、桌面与正式配置 Android 构建记录见[文章审核实施记录](docs/cms-article-review-implementation-2026-11-09.md)。未进行线上审核实写及真机安装验收。
-
-## 本地图片处理
-
-桌面登录后进入“图片处理”，选择静态 JPG、PNG 或 WebP，设置裁剪、输出宽高、体积上限和格式，点击“处理预览”查看实际编码结果；“确认结果”打开系统另存为，保存成功后才提示完成。取消不会上传图片或改动原图。已有同名文件不覆盖，请另取文件名。
-
-输入最大 20 MiB，解码 / 输出单边最大 16384 像素、总像素最多 2400 万。默认保留源格式和像素尺寸，缩放查看与屏幕 DPI 不改变导出尺寸。JPG / WebP 根据体积搜索质量（最低 60），PNG 优先无损优化，必要时尝试通过色差检查的减色；无法满足体积上限时禁止确认。透明图片转 JPG 合成白底。支持 EXIF 方向与 RGB / 灰度 ICC 转 sRGB；拒绝动画、CMYK 和损坏的色彩配置，统一输出 8 位颜色。详细接口及验收记录见 [图片处理说明](docs/image-processing.md)。
-
-无需登录和 CMS 的隔离交互验收：`npm run image:qa`，打开终端给出的本机地址。它只连接 Rust 测试编码器，明确标注验收，不提供系统另存为，也不改变纯浏览器工作区的认证限制。
-
-## 新闻后台连接
-
-桌面系统设置按“常规设置 / 采集与 AI 处理 / 图片预设 / 服务连接 / AI 模型 / 提示词模板 / 关于应用”拆分为七个标签，默认打开常规设置。切换标签保留图片预设、AI 模型和提示词模板的未保存表单和操作状态；离开设置页后重新进入默认打开常规设置，AI 配置引导链接可直接打开对应标签。桌面窄窗口继续使用原有响应式布局。
-
-Android 的“系统设置”开放同样七项能力，使用“设置首页 → 分项”，模型按“提供商列表 → 提供商与模型列表 → 全屏编辑”进入，模板按标题优化／文章分页切换用途后全屏编辑。编辑正文独立滚动，标题和底部操作固定；图片预设也保留独立保存底栏。分项切换、返回列表及用途切换保留未保存输入，保存成功才返回列表；离开整个设置时可继续编辑或放弃，离开、退出或账号变化清理内存表单和密钥输入。设置草稿不写入浏览器存储。
-
-手机深链接沿用 `/settings?tab=...&purpose=title|pagination|bodyOrganization`，无模块或模块无效时显示首页；`returnTo=import|channels` 指定返回来源，其他值默认渠道页。返回顺序为顶部浮层、上一级设置、设置首页、来源页面。配置入口定位对应模板用途；路由 state 仅记录编辑条目和层级。
-
-“系统设置 → 图片预设 → 子渠道图片预设”可分别配置 TitlePic、TitlePic2 的固定宽高（px）、体积上限（KiB）和一种输出格式（JPG、PNG 或 WebP）。宽高须成对填写，各项可留空；点击保存后写入本机 SQLite，同一工作区账号共用，重启保留。清空某个图片字段的预设后也需保存，不根据子渠道名称推断规则。
-
-子渠道选择器完整显示长名称，空间不足时自动换行。选定目标子渠道后，可在“复制来源”中搜索任意渠道下已保存的其他子渠道预设，点击“复制预设”同时替换 TitlePic、TitlePic2 的表单值（含留空项）；检查或修改后点击“保存图片预设”才生效。未保存的修改不作为复制来源。
-
-新增、修改素材时选择图片会打开处理弹框，并应用当前表单渠道、子渠道及对应图片字段的预设；已配置项锁定，未配置项可调整。仅 TitlePic 或 TitlePic2 地址输入框获得焦点时，粘贴图片才触发处理，纯文本照常粘贴。源图片支持静态 JPG、PNG、WebP，最大 20 MiB，输出可转换成预设格式。没有匹配规则时仍可自由处理，读取预设失败须重试。
-
-点击“处理预览”后确认结果，上传成功才回填对应地址；失败保留结果供手动重试。处理及上传期间禁止保存素材、切换渠道或启动另一个图片操作。取消保留原地址，取消回填不能撤销已发出的上传；已上传文件不会自动删除。仍需保存素材才关联图片。手填地址不自动处理，之后修改渠道也不会自动重传图片。
-
-桌面素材图片处理弹框采用紧凑双栏及固定操作栏，不设置内部画布滚动条；格式、尺寸和体积上限分别按预设切换只读摘要或编辑控件。放大后按住空格拖动，或聚焦画布后用方向键平移，查看缩放不改变导出像素。手机和 Android 保留原有布局，独立图片处理页维持默认展示。实现及隔离验收见[图片弹框改版验收](docs/image-processor-dialog-qa-2026-11-06.md)。
-
-接口固定为 `https://newsadmin.nccontrol.com.cn`，通过 Rust 请求 Login、CurrentUser、Logout、Article、ArticleClass、PromoteChannel 和 PromoteData。首次使用在桌面端输入后台账号密码；保留 PressDock 静态导航，不加载原站动态路由。HTTP 401 或业务码 A0230 要求重新登录，403 只提示无权限；网络失败可重试，不删除已保存会话。
-
-令牌通过 Windows Credential Manager / macOS Keychain 保存，安全存储不可用时明确提示仅本次运行有效。退出时清除内存会话并禁用已保存凭据；应用数据目录中的 `cms-session-disabled` 仅为非秘密的禁用标记。后台退出可能不即时撤销旧令牌，应用不会宣称已完成服务端撤销。
-
-渠道素材支持真实新增、修改、删除和排序，不提供全文抓取或转存本地草稿。摘要取自 SmallText。渠道配置超过 200 条会继续分页；素材总数仅作服务端参考，仅日期筛选时隐藏不可靠总数。下一页返回空列表时保留上一页，避免依据错误总数持续翻页。
-
-渠道页筛选和操作区固定在顶部，分页固定在底部，只有中间列表滚动；横向滚动条位于分页上方，表头与右侧操作列保持可见。窄屏自动换行，详情及编辑弹层独立滚动。
-
-桌面渠道页默认采用紧凑的“位置 / 新闻内容 / 主图 / 第二张图片 / 操作”列表，新闻内容聚合标题、作者与文章编号；常规行高约 72px，标题与操作固定在两侧。更多字段可通过列配置显示，已有显式显隐及列宽优先保留，“恢复默认”切回紧凑列组合。新增和编辑使用 560px 右侧抽屉，按标题与摘要、配图、目标渠道、来源信息分组；手机与文章转素材入口维持原有布局。验收范围见[渠道素材紧凑改版验收](docs/channel-compact-ui-qa.md)。
-
-排序必须完整搜索渠道、子渠道和日期，输入与已提交条件一致且当前页至少两条记录。开始后可拖动手柄或使用上移、下移按钮，期间锁定筛选、分页及增删改。只提交当前页全部 ID，每页排序值均从 1 开始；不调整其他页。保存前会重新查询当前页核对 ID 集合，变化时要求刷新。取消还原原顺序，保存失败保留调整结果。
-
-新增和修改表单与 Web 保持相同字段，Channel、Title、TitlePic 必填；修改先读取完整详情并保留其他字段。保存成功刷新当前筛选和页码；删除需要二次确认，删除后空页退回前一页。图片可手填地址，或选择、粘贴后处理并上传；上传先验证实际解码和 MIME，成功只回填地址，保存素材后才关联；取消不会删除已上传文件。写请求不自动重试，超时或连接中断显示“结果未确认，请刷新核对”。
-
-登录回跳与素材筛选保留路由查询参数。未保存的文章与素材表单仅按账号保存在运行内存，同账号在会话失效后重新登录可恢复；显式退出或更换账号清除。离开未保存表单或排序前会确认，失效后重新进入页面时取消排序并重新查询。现有 SQLite 稿件属于共享本地工作区，本次未增加多账号数据库隔离。
-
-筛选仅记住已提交条件；未点击搜索的修改在离开页面后丢弃。显式 URL 查询优先，前进后退同步记忆。筛选记忆在会话失效后同账号登录时保留，显式退出、更换账号或关闭应用后清空。
-
-图片通过 `cms_load_promote_image` 获取，仅允许本次会话文章/素材列表、详情或上传返回过的 HTTPS 图片地址。请求不带后台令牌或 Cookie，最多跟随 3 次 HTTPS 重定向，单图上限 20 MiB、超时 30 秒；图片服务器的 401 不影响登录。前端接近可视区域才加载，最多 4 个并发，同 URL 合并请求，Blob 内存缓存最多 64 MiB。大小按实际读取字节数计算，尺寸从图片解码获取；预览与元信息共用下载数据，图片和元信息不写入 SQLite 或 localStorage。离开页面释放预览 URL，认证状态变化清理图片缓存。
-
-真实联调需在桌面端运行时登录，使用历史筛选 `2345 / 右侧轮播小图_头条_280x124 / 2026-10-21` 检查展示和筛选恢复。新增、修改、删除和排序保存的验收必须先拦截请求，禁止实际修改线上素材；上传协议可使用单张测试图片验证，不保存素材。不要将真实凭据或令牌加入测试、代码或日志。自动化测试使用本地 HTTP 服务器和凭据库替身，不操作真实素材。接口约定见 [渠道素材接口说明](docs/cms-promote-api.md)。
-
-## AI 正文内容整理
-
-在“系统设置 → 提示词模板 → 正文整理”将内置“正文整理提示词”绑定模型并保存，再开启“采集与 AI 处理 → AI 处理规则 → 正文内容整理”。默认关闭，与 AI 自动分页分别控制；整理在分页之前执行。AI 仅选择本地分段候选，保留正文、图片及位置；无候选不请求，普通失败保留原排版并记录警告。原文、格式化输入和整理检查点独立保存，重试复用有效结果。
-
-已用同渠道向前追溯到 11 月 4 日的 20 篇文章完成 V1–V6 真实模型迭代、独立留出和截图样本复跑。说明、指标和验收范围见[正文整理实施记录](docs/ai-body-organization/README.md)。配置同步协议 v2 已部署到开发及正式环境，各设备需统一升级；协议不匹配暂停上报后，可在云端升级完成后使用“手动同步”检查并补传原请求。升级及修复验收见[同步 v2 说明](docs/settings-sync/protocol-v2.md)与[修复记录](docs/settings-sync/protocol-repair-2026-11-10.md)。
-
-## AI 文章分页助手
-
-在文章编辑器打开“分页助手”，直接使用默认“文章分页”模板及其绑定模型和页长参数，点击“AI 生成分页”。打开弹窗不自动请求；结果先预览，点击“应用初稿”才更新编辑器，可一次撤销，仍需“保存修改”才写入 CMS。生成过程中可取消，关闭、正文或标题变化以及登录状态变化都会取消或丢弃旧结果。网络、格式或输出截断错误保留当前正文和分页，不自动重试。
-
-在“系统设置 → 提示词模板 → 文章分页”编辑内置“新闻文章分页”，绑定模型并保存；支持新增、复制、删除和独立默认项。模板支持 `{{title}}`、`{{blocks}}`，页长在独立参数中配置，默认最少 100、目标 240、最多 400 字（不含空白的 Unicode 字符）。助手不显示模板和模型选择框；缺少默认模板或有效绑定模型时禁止生成，并显示具体原因及设置入口。
-
-权限回归测试使用真实生成的 ACL，从 Tauri Webview 消息入口验证两种 AI 协议的主窗口生成、取消，以及未授权窗口拒绝访问，并检查命令注册、构建清单与主窗口权限一致。Windows 原生交互验收可在 `npm run build` 后于 `src-tauri` 执行 `cargo test --locked --features tauri/custom-protocol pagination_native_desktop_fixture -- --ignored --nocapture`：打开带“演示数据”标识的隔离窗口，使用临时数据库、内存凭据及本地 Responses 接口；首次响应延迟 2 秒，后续响应延迟 60 秒以便测试取消。检查预览、应用、一次撤销及取消后关闭窗口；验收结束会检查取消 IPC 已到达命令处理器、请求使用 Responses JSON 参数且 CMS 无写入。该宿主仅编入测试，不进入正式程序。
-
-AI 只返回语义绑定和优选边界，页数与页长由本地全局算法规划。必要时在完整句末拆分顶层纯文本长段，保留文字、空白、格式、图片及顺序；图片图注、标题首段、引语和来源署名受到保护。列表、引用、含行内图片或换行的段落整体保留；不可拆内容可超出建议页长并提示。纯图片文章保持单页；嵌套分页须先在 HTML 源码中调整。手动插入、合并、删除分页点仍可用。
-
-桌面正文编辑器支持拖动已有分页线调整位置：按住抓手或分页线（避开“删除分页”），拖到目标段落间松开；目标位置显示提示线，靠近正文滚动区域上下边缘会自动滚动。分页不会拆分段落、列表、引用或图片图注组，也不能产生空页；Esc 或拖出正文后松手可取消，每次移动均可独立撤销、重做，仍需“保存修改”才写入 CMS。Android 沿用现有分页操作。浏览器验收范围与截图见[分页拖动验收](artifacts/page-break-drag-2026-11-14/README.md)。
-
-分页标识采用 44px 横条、校样蓝定位边和页码箭头，悬停提高反馈，拖动落点显示“松开鼠标，在此分页”；深色及窄窗口适配见[分页标识实施验收](artifacts/page-break-implementation-2026-11-14/README.md)。
-
-调用复用 AI 设置与系统凭据库，不使用固定提供商或模型。分页独立请求结构化输出；未配置输出上限时默认 4096 token，配置值优先。官方 DeepSeek 的 Chat Completions 和 Responses 接口未设置推理强度时均使用非推理模式（分别发送 `thinking.type: disabled`、`reasoning.effort: none`），显式推理强度仍优先。输出额度包含推理消耗，达到上限时检查模型参数后手动重试。分页内容最多 4 MB、10000 个块，不静默截断，不保存 AI 正文或候选历史。素材导入开启 AI 自动分页后复用同一服务，并使用任务入队时的配置快照；采集分页请求仍以 60 秒为限。
-
-素材导入的原生隔离验收：先运行 `npm run build`，再于 `src-tauri` 执行 `cargo test --locked --features tauri/custom-protocol harvest_native_desktop_fixture -- --ignored --nocapture`。测试使用临时数据库、内存凭据和本机模拟接口，自动检查导入分页、嵌套及缺配置回退、纯图片、关闭及检查点跳过、取消、新开关自动保存和默认分页模板入口，完成后关闭演示窗口；不访问来源网站、不写入真实 CMS。
-
-需要付费模型联调时，可显式设置 `PRESSDOCK_LIVE_SETTINGS_DB` 为应用配置 SQLite 路径，在 `src-tauri` 运行 `cargo test --locked pagination_saved_config_live_smoke -- --ignored --nocapture`。该测试只读默认分页模板及绑定模型，通过系统凭据库认证，发送仓库中的演示正文；可用 `PRESSDOCK_LIVE_PAGINATION_OUTPUT` 指定脱敏统计报告路径。普通测试不运行此用例。Responses 修复前后记录见[输出上限修复验收](docs/ai-pagination/responses-token-limit-fix.md)。
-
-## AI 模型与标题优化
-
-桌面登录后，在“系统设置 → AI 模型”新增提供商，填写唯一标识、显示名称、API 基础地址和协议（OpenAI Chat Completions / Responses），按需输入 API 密钥并保存。基础地址保留服务商给出的完整前缀，例如 `https://gateway.example/v1`；应用在其后追加 `models`、`chat/completions` 或 `responses`，不自动补 `/v1`。允许 HTTPS，本机 localhost / 回环地址允许 HTTP。重定向不会跟随。
-
-提供商下可手填多个模型，也可“获取可用模型”后选择添加。模型 ID、显示名称必填，上下文窗口、输出 token 上限、推理强度可选，未填写的可选参数不发送。上下文窗口用于记录容量，不推断远端能力、不自动截断正文。“测试”使用固定测试文本调用真实模型，返回可用文本后才显示成功。获取列表失败仍可手填。
-
-“网关兼容设置”支持 Chat Completions 的 `max_completion_tokens` / `max_tokens`、system / developer 角色，以及是否发送 `store: false`。Responses 的输出限制使用 `max_output_tokens`。仅在服务商不接受 `store` 时关闭该字段，关闭后响应保存策略由服务商决定。配置组织和兼容选项参考 [deepseek-harness 的提供商配置](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-pi-ai/src/config.ts)，保持提供商、模型与业务调用分离；没有引入其运行时或插件依赖。
-
-在“提示词模板”中编辑内置的“新闻标题优化”，绑定模型并保存。支持新增、复制、删除；标题优化和文章分页分别设置默认模板。标题模板的系统指令与用户提示词均可插入 `{{title}}`、`{{content}}`、`{{count}}`、`{{max_length}}`、`{{requirements}}`。默认 5 个候选、每个最多 30 字符，允许 1–10 个和 1–200 字符，按 Unicode 字符计数，标点计入。被模板引用的模型或提供商须先解除引用才能删除；删除默认模板后不会自动换用其他模板。
-
-渠道素材新增/修改（桌面含文章转素材）的 Title 旁有“AI 优化”。桌面弹窗按默认模板首次自动生成；Android 全屏弹框打开时只读取配置、展示当前标题及摘要，点击“生成标题”才请求。仅发送当前 Title 和 SmallText，不抓取外链。没有默认模板时须先选择；模板尚未绑定模型时提供配置入口，不发送请求。弹窗可临时改模型、数量、字数和补充要求，修改后点击“重新生成”才再次调用，不改写模板。手机缺配置时可通过原有“保留草稿并离开”进入设置，返回渠道后显式继续编辑，不自动恢复生成。
-
-候选去空、去重并排除超长结果，不截断标题；返回不足时显示实际有效数量。“采用”只更新表单标题并标记未保存，仍需点击“保存草稿”或“保存素材”。关闭、取消、卸载和登录状态变化会取消或丢弃旧结果，不自动保存、不自动重试付费请求。正文不静默截断，输入超过 4 MB 或模型上下文超限会报错；候选与临时参数不保存历史。
-
-配置保存在本机 SQLite，同一工作区所有账号共用；API 密钥只进入系统凭据库，保存失败明确报错，绝不回退明文。密钥输入留空保留已有密钥，前端读取只有配置状态，不回传秘密。AI 鉴权失败不会使 CMS 退出。自动化验证使用本地 HTTP、凭据替身及明确标识的演示数据，不请求真实 AI、不改线上 CMS。
-
-Android 已接入原生工程、Keystore、SQLite 素材草稿、渠道素材移动视图、前台素材导入、完整系统设置及素材 AI 标题优化，运行要求为 Android 7.0+、ARM64 及系统 WebView 111+；旧组件显示原生更新提示。Windows / macOS 均运行 `npm run android:build` 构建正式配置的 ARM64 调试 APK；历史安装与设备记录见 [Android 开发与验收计划](docs/android-plan.md)。文章管理已开放到正式 Android 配置，原生演示包暂不支持。此前文章管理的浏览器验收范围见 [文章验收记录](docs/android-articles-qa.md)；本次审核新增正式配置 APK 构建及隔离浏览器交互验收，尚未安装或执行真机验收，详见[审核实施记录](docs/cms-article-review-implementation-2026-11-09.md)；此前设置范围见 [设置验收记录](docs/android-settings-qa.md)。
-
-手机“素材导入 → 系统设置”直接打开采集配置，可进入设置首页管理其他分项。来源使用独立原生 WebView，在首次加载前设置与设备内核版本一致的 Windows Chrome UA，后续刷新、验证及分页沿用 PC UA；共用桌面文章选择器。手机只支持 HTTPS 来源和内置采集，不提供 CDP、油猴及 F12 调试入口。来源网页没有业务 IPC 或 CMS／AI 凭据权限。
-
-导入工作器在应用前台执行，离开导入页仍继续；退到后台中断当前任务并保留已保存检查点，返回后继续领取排队任务，中断任务须手动重试。提交阶段中断则标为“提交结果待确认”，先核对 CMS，禁止自动重发。“仅处理，不提交 CMS”仍会执行启用的 AI。AI 凭据独立使用 Android Keystore 加密，按 UUID 引用隔离，配置失败回滚沿用现有逻辑。演示包保持无网络权限，并在采集、AI 请求入口显式阻断真实请求。浏览器和原生编译验证的范围见 [Android 素材导入验收](docs/android-import-qa.md)。
-
-交互测试使用 `npm run android:build:demo` 生成独立的“PressDock 演示版”：只使用本机 Mock 数据、移除网络权限、无需真实账号，可与正式版同时安装。演示素材修改与 SQLite 草稿均保存在演示版自己的数据目录中。
-
-macOS 首次构建需安装 Node.js 24+、Rust、Xcode Command Line Tools 和 Android Studio。在 SDK Manager 安装 Android SDK Platform 36、Build Tools 36.0.0、Platform-Tools、Command-line Tools 及 NDK（Side by side）28.2.13676358，并接受 SDK 许可证。环境配置参考 [Tauri Android 前置条件](https://v2.tauri.app/start/prerequisites/#android)：
-
-```sh
-# 在项目根目录执行；自定义安装位置时调整以下路径。
-export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-rustup target add aarch64-linux-android
-sdkmanager --licenses
-npm ci
-npm run android:build
-# 演示包：npm run android:build:demo
-```
-
-可将这些 `export` 配置加入 `~/.zshrc`。macOS 入口直接调用 Node.js / Tauri，优先使用显式设置的 `JAVA_HOME`、`ANDROID_HOME`（或 `ANDROID_SDK_ROOT`）和 `NDK_HOME`；Windows 入口保留原有 PowerShell、本地工具链及符号链接权限兼容逻辑。两端都将产物复制到 `artifacts/PressDock-android-debug-arm64.apk`（演示包为 `PressDock-android-demo-arm64.apk`），日志位于 `.tools/android/build.log`。Intel 与 Apple Silicon Mac 使用相同命令，`aarch64` 指 Android 设备的 ARM64 架构。当前 macOS 流程尚待真实 Mac 完整构建验证。
-
-桌面系统设置已按紧凑方案改造，保留七个模块、原有保存协议和 Android 独立流程。图片预设在低窗口中保持控件自然高度，模型使用按需弹框，模板草稿在设置会话内按条目保留。改造前后截图及隔离验收范围见[系统设置实施记录](docs/settings-compact-ui-qa-2026-11-06.md)。
-
-手机端已按纸白、墨黑、校样蓝方案更新顶栏、素材与文章列表、编辑、导入、图片和设置。实际组件截图、浏览器尺寸检查与构建范围见[手机端设计实施记录](docs/mobile-ui-implementation-2026-11-06.md)。
-
-渠道素材、优质文章、一至三级待审核及素材导入已移除筛选区上方的重复标题；渠道排序与新增入口合并到筛选工具栏，采集设置移到记录工具栏。两端布局及构建记录见[筛选区标题调整验收](docs/filter-headings-ui-2026-11-10.md)。
-
-详细说明：[架构](docs/architecture.md)、[开发指南](docs/development.md)、[初始化验收报告](docs/initialization-report.md)。官方参考：[Tauri 初始化](https://v2.tauri.app/start/create-project/)、[Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/)、[shadcn Vite 安装](https://ui.shadcn.com/docs/installation/vite)。
+- 前端检查与测试：
+  - Run: `npm run lint`
+  - Run: `npm test`
+  - Run: `npm run build`
+  - Run: `npm run format:check`
+- 脚本单元测试：
+  - Run: `node --test scripts/pagination-eval.test.mjs`
+  - Run: `node --test scripts/build-android.test.mjs`
+- Rust 原生后端检查与测试（在 `src-tauri/` 下执行）：
+  - Run: `cargo fmt --check`
+  - Run: `cargo test --locked`
+  - Run: `cargo clippy --locked --all-targets -- -D warnings`
+- Cloudflare Worker 检查与测试（在 `workers/settings-sync/` 下执行）：
+  - Run: `npm run typecheck && npm test && npm run build`
+- 跨平台打包：
+  - 桌面端：`npm run tauri build`（产物位于 `src-tauri/target/release/bundle/`）
+  - Android：`npm run android:build`（正式版）或 `npm run android:build:demo`（离线演示版）

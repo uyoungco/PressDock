@@ -155,22 +155,24 @@ export function MobilePaginationAssistant({
               </Alert>
             )}
             {!isAndroid() && draftControls}
-            <ScrollArea className="max-h-32">
-              <nav aria-label="正文页码" className="flex flex-wrap gap-1">
-                {pages.map((page, pageIndex) => (
-                  <Button
-                    type="button"
-                    key={pageIndex}
-                    variant={pageIndex === index ? "secondary" : "outline"}
-                    size="sm"
-                    aria-current={pageIndex === index ? "page" : undefined}
-                    onClick={() => setSelected(pageIndex)}
-                  >
-                    第 {pageIndex + 1} 页 · {page.characters} 字
-                  </Button>
-                ))}
-              </nav>
-            </ScrollArea>
+            <nav
+              aria-label="正文页码"
+              className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-1"
+            >
+              {pages.map((page, pageIndex) => (
+                <Button
+                  type="button"
+                  key={pageIndex}
+                  variant={pageIndex === index ? "default" : "outline"}
+                  size="sm"
+                  className="shrink-0 rounded-full px-3 text-xs tabular-nums"
+                  aria-current={pageIndex === index ? "page" : undefined}
+                  onClick={() => setSelected(pageIndex)}
+                >
+                  第 {pageIndex + 1} 页 · {page.characters} 字
+                </Button>
+              ))}
+            </nav>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"

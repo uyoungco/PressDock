@@ -41,6 +41,7 @@ import {
 } from "./EditorSourceDialog";
 import { EditorLinkDialog, type EditorLinkDraft } from "./EditorLinkDialog";
 import { imageTypes, useEditorImageUpload } from "./useEditorImageUpload";
+import type { EditorWorkspaceSnapshot } from "./EditorOutlinePanel";
 
 export default function RichTextEditor({
   initialHtml,
@@ -49,6 +50,7 @@ export default function RichTextEditor({
   onChange,
   onUploading,
   onError,
+  onWorkspaceChange,
   presentation = "default",
 }: {
   presentation?: "default" | "workspace";
@@ -58,6 +60,7 @@ export default function RichTextEditor({
   onChange: (html: string) => void;
   onUploading: (value: boolean) => void;
   onError: (message: string) => void;
+  onWorkspaceChange?: (snapshot: EditorWorkspaceSnapshot) => void;
 }) {
   const mobile = useIsMobile();
   const compactToolbar =
@@ -265,12 +268,16 @@ export default function RichTextEditor({
   // 保护模式允许查看原始源码；上传、保存和失效会话仍禁止打开弹窗。
   const sourceLocked = !editor || disabled || uploading || !validSession;
   const paginationSummary = useMemo(
-    () =>
-      presentation === "workspace" && state?.doc && !compatibility
-        ? readPagination(state.doc)
-        : null,
-    [presentation, state?.doc, compatibility],
+    () => (state?.doc && !compatibility ? readPagination(state.doc) : null),
+    [state?.doc, compatibility],
   );
+  const workspaceActions = useRef({
+    locatePage: (_position: number) => undefined as void,
+    insertPageBreak: () => undefined as void,
+    openPagination: () => undefined as void,
+  });
+  const workspaceNotify = useRef(onWorkspaceChange);
+  workspaceNotify.current = onWorkspaceChange;
   function openSource() {
     if (
       !isCurrent(work.current) ||
@@ -464,6 +471,48 @@ export default function RichTextEditor({
     }
     setLink(null);
   }
+  workspaceActions.current = {
+    locatePage,
+    insertPageBreak: () => insertPageBreak(),
+    openPagination: () => {
+      if (canEdit()) setPaginationOpen(true);
+    },
+  };
+  useEffect(() => {
+    if (!workspaceNotify.current) return;
+    const doc = state?.doc;
+    const pages =
+      paginationSummary && doc
+        ? paginationSummary.pages.map((page) => {
+            let images = 0;
+            doc.nodesBetween(page.from, page.to, (node) => {
+              if (node.type.name === "image") images += 1;
+            });
+            const excerpt =
+              doc
+                .textBetween(page.from, page.to, " ")
+                .replace(/\s+/gu, " ")
+                .trim()
+                .slice(0, 60) || "本页仅含图片或分隔内容";
+            return {
+              from: page.from,
+              to: page.to,
+              characters: page.characters,
+              excerpt,
+              images,
+            };
+          })
+        : [];
+    workspaceNotify.current({
+      pages,
+      totalCharacters: pages.reduce((sum, page) => sum + page.characters, 0),
+      canInsertBreak: state?.paginationBoundary != null,
+      protectedMode: !!compatibility,
+      locatePage: (position) => workspaceActions.current.locatePage(position),
+      insertPageBreak: () => workspaceActions.current.insertPageBreak(),
+      openPagination: () => workspaceActions.current.openPagination(),
+    });
+  }, [paginationSummary, state?.doc, state?.paginationBoundary, compatibility]);
   return (
     // 正文与元数据共用抽屉滚动视口，工具栏吸顶后紧贴抽屉标题。
     <div
@@ -486,6 +535,7 @@ export default function RichTextEditor({
           openSource,
           insertPageBreak,
         }}
+        pageCount={paginationSummary?.pages.length}
         openFilePicker={openFilePicker}
         openPagination={() => setPaginationOpen(true)}
       />
@@ -506,42 +556,50 @@ export default function RichTextEditor({
         aria-label={presentation === "workspace" ? "正文滚动区域" : undefined}
         tabIndex={presentation === "workspace" ? 0 : undefined}
       >
-        {compatibility ? (
-          <div className="flex flex-col gap-3 p-3">
-            <Alert>
-              <InfoIcon />
-              <AlertTitle>正文已保护，暂不可编辑</AlertTitle>
-              <AlertDescription>
-                {compatibility}。标题等信息仍可修改并保存，原始正文保持不变。
-              </AlertDescription>
-            </Alert>
-            <div
-              className="cms-editor-body min-h-80"
-              aria-label="正文只读预览"
-              onClick={(event) => {
-                if ((event.target as Element).closest("a"))
-                  event.preventDefault();
-              }}
-              dangerouslySetInnerHTML={{
-                __html: previewHtml(initial.original),
-              }}
-            />
-          </div>
-        ) : editor && !isAndroid() ? (
-          <EditorPageMenu
-            editor={editor}
-            disabled={locked || !!source || !!link || paginationOpen}
-            onInsert={insertPageBreak}
-            shortcutLabel={pageBreakShortcutLabel}
-            shortcutKeys={pageBreakShortcutKeys}
-          >
+        <div
+          className={
+            presentation === "workspace"
+              ? "article-manuscript-sheet"
+              : undefined
+          }
+        >
+          {compatibility ? (
+            <div className="flex flex-col gap-3 p-3">
+              <Alert>
+                <InfoIcon />
+                <AlertTitle>正文已保护，暂不可编辑</AlertTitle>
+                <AlertDescription>
+                  {compatibility}。标题等信息仍可修改并保存，原始正文保持不变。
+                </AlertDescription>
+              </Alert>
+              <div
+                className="cms-editor-body min-h-80"
+                aria-label="正文只读预览"
+                onClick={(event) => {
+                  if ((event.target as Element).closest("a"))
+                    event.preventDefault();
+                }}
+                dangerouslySetInnerHTML={{
+                  __html: previewHtml(initial.original),
+                }}
+              />
+            </div>
+          ) : editor && !isAndroid() ? (
+            <EditorPageMenu
+              editor={editor}
+              disabled={locked || !!source || !!link || paginationOpen}
+              onInsert={insertPageBreak}
+              shortcutLabel={pageBreakShortcutLabel}
+              shortcutKeys={pageBreakShortcutKeys}
+            >
+              <EditorContent editor={editor} />
+            </EditorPageMenu>
+          ) : (
             <EditorContent editor={editor} />
-          </EditorPageMenu>
-        ) : (
-          <EditorContent editor={editor} />
-        )}
+          )}
+        </div>
       </div>
-      {paginationSummary && (
+      {paginationSummary && !onWorkspaceChange && (
         <div className="article-body-meta">
           {paginationSummary.pages.reduce(
             (sum, page) => sum + page.characters,

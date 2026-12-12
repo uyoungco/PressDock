@@ -20,6 +20,8 @@ coverage/
 dist
 dist-ssr
 *.local
+.dev/docs/
+artifacts/
 
 # Editor directories and files
 .vscode/*

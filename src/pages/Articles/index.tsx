@@ -34,7 +34,7 @@ import { MaterialImage } from "@/features/channels/MaterialImage";
 import { ImagePermissionProvider } from "@/features/channels/ImagePermissionProvider";
 import { ArticleTable } from "@/features/cms-articles/ArticleTable";
 import { useAtomValue, useSetAtom } from "jotai";
-import { RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useBusinessQuery, useQueryUser } from "@/hooks/use-business-query";
 import { articleFiltersAtom, businessKeys } from "@/lib/query-runtime";
@@ -206,9 +206,22 @@ function ArticleResults({ view }: { view: ArticleView }) {
           error={filterError}
         />
         {/* 与渠道素材页一致，列配置紧邻表格，并保留在列表滚动区域外。 */}
-        <div className="article-list-toolbar flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
-          <span className="mr-auto text-xs text-muted-foreground">
-            {page ? `${page.total} 篇文章` : "文章记录"}
+        <div
+          className="article-list-toolbar flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2"
+          data-has-selection={
+            actions.review.allowed && actions.review.selected.size > 0
+              ? "true"
+              : undefined
+          }
+        >
+          <span className="article-list-count mr-auto text-xs text-muted-foreground">
+            {page ? (
+              <>
+                共 <strong>{page.total}</strong> 篇文章
+              </>
+            ) : (
+              "文章记录"
+            )}
           </span>
           <ReviewToolbar
             review={actions.review}
@@ -279,9 +292,9 @@ function ArticleResults({ view }: { view: ArticleView }) {
         </ScrollArea>
         <div
           aria-label="文章分页"
-          className="flex shrink-0 flex-wrap items-center gap-3 border-t px-4 py-2 text-xs text-muted-foreground"
+          className="article-pagination-bar flex shrink-0 flex-wrap items-center gap-3 border-t px-4 py-2 text-xs text-muted-foreground"
         >
-          <span>
+          <span className="tabular-nums">
             第 {applied.current} / {totalPages} 页
             {page && ` · 共 ${page.total} 条`}
           </span>
@@ -316,32 +329,39 @@ function ArticleResults({ view }: { view: ArticleView }) {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={actions.busy || loading || applied.current <= 1}
-              onClick={() =>
-                submit({ ...applied, current: applied.current - 1 })
-              }
-            >
-              上一页
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={
-                actions.busy ||
-                loading ||
-                !!error ||
-                !page ||
-                applied.current >= totalPages
-              }
-              onClick={() =>
-                submit({ ...applied, current: applied.current + 1 })
-              }
-            >
-              下一页
-            </Button>
+            <div className="article-pagination-group">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={actions.busy || loading || applied.current <= 1}
+                onClick={() =>
+                  submit({ ...applied, current: applied.current - 1 })
+                }
+              >
+                <ChevronLeft data-icon="inline-start" />
+                上一页
+              </Button>
+              <span className="article-pagination-current" aria-hidden="true">
+                {applied.current} / {totalPages}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={
+                  actions.busy ||
+                  loading ||
+                  !!error ||
+                  !page ||
+                  applied.current >= totalPages
+                }
+                onClick={() =>
+                  submit({ ...applied, current: applied.current + 1 })
+                }
+              >
+                下一页
+                <ChevronRight data-icon="inline-end" />
+              </Button>
+            </div>
           </div>
         </div>
       </Card>

@@ -263,6 +263,7 @@ export function useArticleActions(
         />
         {edit?.kind === "edit" && (
           <EditorSheet
+            view={view}
             dirty={articleEditIsDirty(edit)}
             input={edit.input}
             classes={classes}

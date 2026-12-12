@@ -134,7 +134,7 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
                 <Button
                   variant="ghost"
                   aria-label="选择文章类别"
-                  className="mr-auto min-w-0 px-2"
+                  className="mr-auto min-w-0 px-2 text-[15px] font-semibold"
                 >
                   <span className="truncate">
                     {current?.label ?? "文章管理"}
@@ -157,7 +157,7 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <h1 className="mr-auto min-w-0 truncate text-sm font-medium">
+            <h1 className="mr-auto min-w-0 truncate text-base font-semibold tracking-tight">
               {settingsTab?.[1] ??
                 (pathname === "/channels"
                   ? "渠道素材"

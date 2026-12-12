@@ -57,14 +57,20 @@ export function ArticleFilters({
             <FieldLabel htmlFor="article-title" className="sr-only">
               标题
             </FieldLabel>
-            <Input
-              id="article-title"
-              placeholder="搜索文章标题"
-              value={draft.title}
-              onChange={(event) =>
-                onChange({ ...draft, title: event.target.value })
-              }
-            />
+            <div className="article-filter-search-wrap">
+              <Search
+                className="article-filter-search-icon"
+                aria-hidden="true"
+              />
+              <Input
+                id="article-title"
+                placeholder="搜索文章标题"
+                value={draft.title}
+                onChange={(event) =>
+                  onChange({ ...draft, title: event.target.value })
+                }
+              />
+            </div>
           </Field>
           <Field className="article-filter-class">
             <FieldLabel htmlFor="article-class" className="sr-only">
@@ -86,35 +92,38 @@ export function ArticleFilters({
               }
             />
           </Field>
-          <Field className="article-filter-date">
-            <FieldLabel htmlFor="article-start" className="sr-only">
-              开始日期
-            </FieldLabel>
-            <Input
-              id="article-start"
-              type="date"
-              value={draft.start}
-              onChange={(event) =>
-                onChange({ ...draft, start: event.target.value })
-              }
-            />
-          </Field>
-          <span className="text-xs text-muted-foreground">至</span>
-          <Field className="article-filter-date">
-            <FieldLabel htmlFor="article-end" className="sr-only">
-              结束日期
-            </FieldLabel>
-            <Input
-              id="article-end"
-              type="date"
-              value={draft.end}
-              onChange={(event) =>
-                onChange({ ...draft, end: event.target.value })
-              }
-            />
-          </Field>
-          <Button type="submit" size="sm">
-            <Search data-icon="inline-start" />
+          <div className="article-date-pair" role="group" aria-label="日期范围">
+            <Field className="article-filter-date">
+              <FieldLabel htmlFor="article-start" className="sr-only">
+                开始日期
+              </FieldLabel>
+              <Input
+                id="article-start"
+                type="date"
+                value={draft.start}
+                onChange={(event) =>
+                  onChange({ ...draft, start: event.target.value })
+                }
+              />
+            </Field>
+            <span className="article-date-sep" aria-hidden="true">
+              至
+            </span>
+            <Field className="article-filter-date">
+              <FieldLabel htmlFor="article-end" className="sr-only">
+                结束日期
+              </FieldLabel>
+              <Input
+                id="article-end"
+                type="date"
+                value={draft.end}
+                onChange={(event) =>
+                  onChange({ ...draft, end: event.target.value })
+                }
+              />
+            </Field>
+          </div>
+          <Button type="submit" size="sm" className="article-filter-submit">
             搜索
           </Button>
           <Button type="button" size="sm" variant="outline" onClick={onReset}>
@@ -128,7 +137,10 @@ export function ArticleFilters({
             aria-controls="article-extra-filters"
             onClick={() => setExpanded(!expanded)}
           >
-            更多筛选{count ? `（${count}）` : ""}
+            更多筛选
+            {count > 0 && (
+              <span className="article-filter-count">（{count}）</span>
+            )}
             <ChevronDown data-icon="inline-end" />
           </Button>
         </FieldGroup>

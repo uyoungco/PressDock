@@ -73,58 +73,64 @@ export function MobileArticleFilters({
             }}
           >
             <fieldset disabled={actions.busy}>
-              <FieldGroup className="grid grid-cols-2 items-end gap-3 ">
-                <Field>
-                  <FieldLabel htmlFor="article-id">ID</FieldLabel>
-                  <Input
-                    id="article-id"
-                    type="number"
-                    min={1}
-                    step={1}
-                    inputMode="numeric"
-                    value={draft.id ?? ""}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        id: event.target.value
-                          ? Number(event.target.value)
-                          : null,
-                      })
-                    }
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="article-class">分类</FieldLabel>
-                  <SearchableSelect
-                    portalContainer={filterContainer}
-                    id="article-class"
-                    value={draft.classid === null ? "" : String(draft.classid)}
-                    disabled={!!classesError || !classes.length}
-                    options={[
-                      { value: "", label: "全部分类" },
-                      ...classes.map((value) => ({
-                        value: String(value.id),
-                        label: value.name,
-                      })),
-                    ]}
-                    onValueChange={(value) =>
-                      setDraft({
-                        ...draft,
-                        classid: value ? Number(value) : null,
-                      })
-                    }
-                  />
-                </Field>
+              <FieldGroup className="flex flex-col gap-3.5">
                 <Field>
                   <FieldLabel htmlFor="article-title">标题</FieldLabel>
                   <Input
                     id="article-title"
+                    placeholder="输入标题关键词"
                     value={draft.title}
                     onChange={(event) =>
                       setDraft({ ...draft, title: event.target.value })
                     }
                   />
                 </Field>
+                <div className="grid grid-cols-2 items-end gap-3">
+                  <Field>
+                    <FieldLabel htmlFor="article-id">ID</FieldLabel>
+                    <Input
+                      id="article-id"
+                      type="number"
+                      min={1}
+                      step={1}
+                      inputMode="numeric"
+                      placeholder="文章 ID"
+                      value={draft.id ?? ""}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          id: event.target.value
+                            ? Number(event.target.value)
+                            : null,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="article-class">分类</FieldLabel>
+                    <SearchableSelect
+                      portalContainer={filterContainer}
+                      id="article-class"
+                      value={
+                        draft.classid === null ? "" : String(draft.classid)
+                      }
+                      disabled={!!classesError || !classes.length}
+                      options={[
+                        { value: "", label: "全部分类" },
+                        ...classes.map((value) => ({
+                          value: String(value.id),
+                          label: value.name,
+                        })),
+                      ]}
+                      onValueChange={(value) =>
+                        setDraft({
+                          ...draft,
+                          classid: value ? Number(value) : null,
+                        })
+                      }
+                    />
+                  </Field>
+                </div>
                 <Field>
                   <FieldLabel htmlFor="article-start">开始日期</FieldLabel>
                   <Input
@@ -152,6 +158,7 @@ export function MobileArticleFilters({
                     <FieldLabel htmlFor="article-author">作者</FieldLabel>
                     <Input
                       id="article-author"
+                      placeholder="输入署名作者"
                       value={draft.author}
                       onChange={(event) =>
                         setDraft({ ...draft, author: event.target.value })
@@ -159,11 +166,12 @@ export function MobileArticleFilters({
                     />
                   </Field>
                 )}
-                <div className="col-span-2 flex flex-wrap items-center gap-4">
+                <div className="flex flex-wrap items-center gap-5 pt-1">
                   {authorVisible && (
-                    <label className="flex items-center gap-2 text-sm">
+                    <label className="flex min-h-11 items-center gap-2 text-sm">
                       <input
                         type="checkbox"
+                        className="size-4 accent-primary"
                         checked={draft.editor}
                         onChange={(event) =>
                           setDraft({ ...draft, editor: event.target.checked })
@@ -173,9 +181,10 @@ export function MobileArticleFilters({
                     </label>
                   )}
                   {view === "quality" && (
-                    <label className="flex items-center gap-2 text-sm">
+                    <label className="flex min-h-11 items-center gap-2 text-sm">
                       <input
                         type="checkbox"
+                        className="size-4 accent-primary"
                         checked={draft.nubia}
                         onChange={(event) =>
                           setDraft({ ...draft, nubia: event.target.checked })

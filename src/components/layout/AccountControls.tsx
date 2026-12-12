@@ -57,19 +57,33 @@ export function AccountControls({ mobile = false }: { mobile?: boolean }) {
       {mobile ? (
         <div
           data-slot="mobile-account"
-          className="flex shrink-0 flex-col gap-3"
+          className="flex shrink-0 flex-col gap-3 rounded-xl border bg-muted/30 p-3"
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              aria-hidden
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-sm font-semibold text-primary"
+            >
+              {(auth.session?.user.nickname || "账号").slice(0, 1)}
+            </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate" title={auth.session?.user.nickname}>
+              <p
+                className="truncate text-sm font-semibold"
+                title={auth.session?.user.nickname}
+              >
                 {auth.session?.user.nickname || "当前账号"}
               </p>
-              <p className="text-xs text-muted-foreground">当前登录账号</p>
+              <p className="truncate text-xs text-muted-foreground">
+                {auth.session?.user.roles?.length
+                  ? auth.session.user.roles.join(" · ")
+                  : "当前登录账号"}
+              </p>
             </div>
             <Button
               variant="ghost"
               size="icon"
               aria-label="退出登录"
+              className="text-destructive hover:text-destructive"
               onClick={() => setConfirmLogout(true)}
             >
               <LogOut />
@@ -90,7 +104,7 @@ export function AccountControls({ mobile = false }: { mobile?: boolean }) {
                 key={value}
                 value={value}
                 aria-label={label}
-                className="flex-1"
+                className="flex-1 text-xs"
               >
                 <Icon />
                 {value === "system" ? "系统" : label}

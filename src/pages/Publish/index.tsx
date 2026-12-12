@@ -92,7 +92,45 @@ export default function Publish() {
             <CardContent className="p-0">
               <LoadState loading={loading} error={error} retry={refresh} />
               {!loading && (
-                <ArticleTable articles={pending} preferenceKey="publish" />
+                <>
+                  <div className="hidden md:block">
+                    <ArticleTable articles={pending} preferenceKey="publish" />
+                  </div>
+                  <div className="divide-y md:hidden">
+                    {pending.length ? (
+                      pending.map((article) => (
+                        <article
+                          key={article.id}
+                          className="flex flex-col gap-2 p-3.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Badge variant="outline" className="text-[11px]">
+                              演示 · 待发布
+                            </Badge>
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              {article.updatedAt}
+                            </span>
+                          </div>
+                          <p className="text-sm font-medium leading-snug">
+                            {article.title}
+                          </p>
+                          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                            <span className="min-w-0 truncate">
+                              {article.source.title}
+                            </span>
+                            <span className="shrink-0 tabular-nums">
+                              {article.createdAt}
+                            </span>
+                          </div>
+                        </article>
+                      ))
+                    ) : (
+                      <p className="py-8 text-center text-sm text-muted-foreground">
+                        暂无待发布演示稿件
+                      </p>
+                    )}
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>

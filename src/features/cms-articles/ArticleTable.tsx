@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import { toast } from "sonner";
-import { MoreHorizontal } from "lucide-react";
+import { ImageIcon, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { ArticleReviewController } from "./use-article-review";
@@ -29,6 +29,7 @@ import { useDataTable } from "@/hooks/use-data-table";
 import type { ColumnPreferencesController } from "@/hooks/use-column-preferences";
 import type { DataTableColumnDef } from "@/lib/data-table";
 import { MaterialImage } from "@/features/channels/MaterialImage";
+import { cn } from "@/lib/utils";
 import type { ArticleView, CmsArticleRow } from "@/types/cms-article";
 import {
   articleColumns,
@@ -54,6 +55,7 @@ const Context = createContext<
     })
   | null
 >(null);
+
 async function open(url: string) {
   try {
     await articleService.openLink(url);
@@ -61,28 +63,59 @@ async function open(url: string) {
     toast.error(error instanceof Error ? error.message : "打开链接失败");
   }
 }
-function Distribution({ row }: { row: CmsArticleRow }) {
+
+function formatNewsTime(raw: string | null) {
+  if (!raw) return "时间未设置";
+  return raw
+    .replace("T", " ")
+    .replace(/^\d{4}-(\d{2}-\d{2}) (\d{2}:\d{2}):\d{2}$/, "$1 $2");
+}
+
+function Distribution({
+  row,
+  inline = false,
+}: {
+  row: CmsArticleRow;
+  inline?: boolean;
+}) {
   const text = [row.commentRecommand, ...row.commentPromote]
     .filter(Boolean)
     .join("；");
+  if (!text) {
+    return inline ? null : (
+      <span className="article-dist-none" title="暂无分发记录">
+        —
+      </span>
+    );
+  }
+  const hasRecommend = !!row.commentRecommand;
+  const summary = `${hasRecommend ? "已推荐" : "未推荐"} · 分发 ${row.commentPromote.length} 处`;
+  const detail = row.commentPromote[0] || row.commentRecommand;
+  if (inline) {
+    return (
+      <span className="article-dist-inline" title={text}>
+        <span
+          className={cn("article-dist-dot", !hasRecommend && "is-promote")}
+          aria-hidden="true"
+        />
+        <span>{summary}</span>
+      </span>
+    );
+  }
   return (
-    <div className="article-distribution" title={text || "暂无分发记录"}>
-      {text ? (
-        <>
-          <span>
-            {row.commentRecommand ? "已推荐" : "未推荐"} · 分发{" "}
-            {row.commentPromote.length} 处
-          </span>
-          <p className="truncate text-muted-foreground">
-            {row.commentPromote[0] || row.commentRecommand}
-          </p>
-        </>
-      ) : (
-        <span className="text-muted-foreground">暂无分发记录</span>
-      )}
+    <div className="article-distribution" title={text}>
+      <span className="article-dist-head">
+        <span
+          className={cn("article-dist-dot", !hasRecommend && "is-promote")}
+          aria-hidden="true"
+        />
+        <span>{summary}</span>
+      </span>
+      <p className="article-dist-sub truncate">{detail}</p>
     </div>
   );
 }
+
 function Cell({
   row,
   field,
@@ -97,6 +130,7 @@ function Cell({
         <Button
           variant="ghost"
           size="sm"
+          className="article-act-edit"
           disabled={actions.busy}
           onClick={() => actions.onEdit(row)}
         >
@@ -106,6 +140,7 @@ function Cell({
           <Button
             variant="ghost"
             size="sm"
+            className="article-act-sub"
             disabled={actions.busy}
             onClick={() => void actions.review?.begin([row], true)}
           >
@@ -116,6 +151,7 @@ function Cell({
           <Button
             variant="ghost"
             size="sm"
+            className="article-act-sub"
             title="添加到渠道素材"
             disabled={actions.busy}
             onClick={() => actions.onPromote(row)}
@@ -169,50 +205,91 @@ function Cell({
         <div className="article-news-meta">
           <button
             role="link"
+            className="article-meta-id"
             title={`打开文章 ${row.id}`}
             onClick={() => void open(articleUrl(actions.view, row.id))}
           >
+            <span aria-hidden="true">#</span>
             {row.id}
           </button>
-          <span>{row.className || "未分类"}</span>
+          <span className="article-meta-category">
+            {row.className || "未分类"}
+          </span>
           <span>{row.writer || "未署名"}</span>
-          <span>{row.pages === null ? "分页未设置" : `${row.pages} 页`}</span>
-          <time title={row.newsTime || ""}>
-            {row.newsTime?.replace(
-              /^\d{4}-(\d{2}-\d{2}) (\d{2}:\d{2}):\d{2}$/,
-              "$1 $2",
-            ) || "时间未设置"}
+          <span className="article-meta-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="article-meta-pages">
+            {row.pages === null ? "未分页" : `${row.pages} 页`}
+          </span>
+          <span className="article-meta-sep" aria-hidden="true">
+            ·
+          </span>
+          <time className="article-meta-time" title={row.newsTime || ""}>
+            {formatNewsTime(row.newsTime)}
           </time>
+          {actions.showDistribution &&
+            (row.commentRecommand || row.commentPromote.length > 0) && (
+              <>
+                <span className="article-meta-sep" aria-hidden="true">
+                  ·
+                </span>
+                <Distribution row={row} inline />
+              </>
+            )}
         </div>
-        {actions.showDistribution && <Distribution row={row} />}
       </div>
     );
-  if (field === "titlePic")
+  if (field === "titlePic") {
+    const slots = (["titlePic", "titlePic2", "titlePic3"] as const).map(
+      (key, index) => ({
+        key,
+        index,
+        url: articleImageUrl(row[key]),
+      }),
+    );
+    const filled = slots.filter((slot) => slot.url).length;
     return (
-      <div className="article-pictures">
-        {(["titlePic", "titlePic2", "titlePic3"] as const).map((key, index) => {
-          const url = articleImageUrl(row[key]);
-          return (
-            <MaterialImage
+      <div
+        className="article-pictures"
+        title={filled ? `已设 ${filled} / 3 张配图` : "暂无配图"}
+      >
+        {slots.map(({ key, index, url }) =>
+          url ? (
+            <div key={key} className="article-pic-filled">
+              <MaterialImage
+                density="thumbnail"
+                url={url}
+                label={`文章 ${row.id} 第 ${index + 1} 张图片`}
+                onPreview={() => actions.onPreview(url)}
+              />
+            </div>
+          ) : (
+            <span
               key={key}
-              density="thumbnail"
-              url={url}
-              label={`文章 ${row.id} 第 ${index + 1} 张图片`}
-              onPreview={() => url && actions.onPreview(url)}
-            />
-          );
-        })}
+              className="article-pic-empty"
+              aria-label={`文章 ${row.id} 第 ${index + 1} 张图未设置`}
+            >
+              <ImageIcon aria-hidden="true" />
+            </span>
+          ),
+        )}
       </div>
     );
+  }
   if (field === "titlePic2" || field === "titlePic3") {
     const url = articleImageUrl(row[field]);
-    return (
-      <MaterialImage
-        density="thumbnail"
-        url={url}
-        label={field === "titlePic2" ? "第二张图" : "第三张图"}
-        onPreview={() => url && actions.onPreview(url)}
-      />
+    return url ? (
+      <div className="article-pic-filled">
+        <MaterialImage
+          density="thumbnail"
+          url={url}
+          label={field === "titlePic2" ? "第二张图" : "第三张图"}
+          onPreview={() => actions.onPreview(url)}
+        />
+      </div>
+    ) : (
+      <span className="article-dist-none">—</span>
     );
   }
   if (field === "id" || field === "sourceUrl")
@@ -247,6 +324,7 @@ function Cell({
   if (field === "comment") return <Distribution row={row} />;
   return <span className="break-words">{row[field] ?? "—"}</span>;
 }
+
 const columns: DataTableColumnDef<CmsArticleRow>[] = articleColumns.map(
   (config) => ({
     ...config,
@@ -262,7 +340,7 @@ const compactColumns = columns.map((column) => ({
     column.id === "title"
       ? 240
       : column.id === "titlePic"
-        ? 176
+        ? 184
         : column.id === "actions"
           ? 168
           : column.size,
@@ -270,6 +348,7 @@ const compactColumns = columns.map((column) => ({
 const pinnedEnd = ["actions"];
 const pinnedSelect = ["reviewSelect"];
 const getRowId = (row: CmsArticleRow) => String(row.id);
+
 export function ArticleTable({
   rows,
   preferences,
@@ -352,7 +431,7 @@ export function ArticleTable({
       value={{
         ...actions,
         compact,
-        showDistribution: !visibility.comment || layout === "cards",
+        showDistribution: !visibility.comment && layout !== "cards",
         inspect: setInspection,
       }}
     >
@@ -363,41 +442,78 @@ export function ArticleTable({
               暂无符合条件的文章
             </p>
           )}
-          {rows.map((row) => (
-            <Card
-              key={row.id}
-              className="gap-3 py-4 shadow-none"
-              data-review-selected={
-                (review?.allowed && review.selected.has(row.id)) || undefined
-              }
-            >
-              <CardHeader>
-                {review?.allowed && (
-                  <Checkbox
-                    aria-label={`选择文章 ${row.id}`}
-                    disabled={actions.busy}
-                    checked={review.selected.has(row.id)}
-                    onCheckedChange={() => review.toggle(row.id)}
-                  />
-                )}
-                <Cell row={row} field="title" />
-              </CardHeader>
-              <CardContent className="flex flex-col gap-2">
-                {visibility.titlePic && <Cell row={row} field="titlePic" />}
-                {extras.map((column) => (
-                  <div key={column.id}>
-                    <span className="text-xs text-muted-foreground">
-                      {column.label}：
-                    </span>
-                    <Cell row={row} field={column.id} />
+          {rows.map((row) => {
+            const filledPics = (["titlePic", "titlePic2", "titlePic3"] as const)
+              .map((key, index) => ({
+                key,
+                index,
+                url: articleImageUrl(row[key]),
+              }))
+              .filter(
+                (
+                  item,
+                ): item is {
+                  key: "titlePic" | "titlePic2" | "titlePic3";
+                  index: number;
+                  url: string;
+                } => !!item.url,
+              );
+            return (
+              <Card
+                key={row.id}
+                className="article-record-card gap-3 py-3.5 shadow-none"
+                data-review-selected={
+                  (review?.allowed && review.selected.has(row.id)) || undefined
+                }
+              >
+                <CardHeader className="article-card-top px-4 py-0">
+                  {review?.allowed && (
+                    <Checkbox
+                      className="article-review-checkbox mt-0.5"
+                      aria-label={`选择文章 ${row.id}`}
+                      disabled={actions.busy}
+                      checked={review.selected.has(row.id)}
+                      onCheckedChange={() => review.toggle(row.id)}
+                    />
+                  )}
+                  <Cell row={row} field="title" />
+                </CardHeader>
+                {(visibility.titlePic && filledPics.length > 0) ||
+                extras.length > 0 ? (
+                  <CardContent className="flex flex-col gap-2 px-4 py-0">
+                    {visibility.titlePic && filledPics.length > 0 && (
+                      <div className="article-pictures">
+                        {filledPics.map(({ key, index, url }) => (
+                          <div key={key} className="article-pic-filled">
+                            <MaterialImage
+                              density="thumbnail"
+                              url={url}
+                              label={`文章 ${row.id} 第 ${index + 1} 张图片`}
+                              onPreview={() => actions.onPreview(url)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {extras.map((column) => (
+                      <div key={column.id} className="text-xs">
+                        <span className="text-muted-foreground">
+                          {column.label}：
+                        </span>
+                        <Cell row={row} field={column.id} />
+                      </div>
+                    ))}
+                  </CardContent>
+                ) : null}
+                <CardFooter className="article-card-footer px-4 pt-2.5 pb-0">
+                  <div className="min-w-0">
+                    <Distribution row={row} inline />
                   </div>
-                ))}
-              </CardContent>
-              <CardFooter className="justify-end">
-                <Cell row={row} field="actions" />
-              </CardFooter>
-            </Card>
-          ))}
+                  <Cell row={row} field="actions" />
+                </CardFooter>
+              </Card>
+            );
+          })}
         </div>
       ) : (
         <DataTable
@@ -472,7 +588,7 @@ export function ArticleTable({
                   <dd>{inspection.smallText || "—"}</dd>
                 </div>
               </dl>
-              <div className="flex flex-wrap gap-3">
+              <div className="mt-3 flex flex-wrap gap-3">
                 {(["titlePic", "titlePic2", "titlePic3"] as const).map(
                   (field, index) => (
                     <MaterialImage

@@ -13,7 +13,7 @@ export const isPageBreak = (node: Node | null | undefined) =>
   node?.type.name === "paragraph" && node.textContent === pageBreak;
 
 // Decoration 使用原生 DOM，不为编辑器内的小图标创建独立 React 根。
-function pageBreakIcon(kind: "grip" | "arrow" | "trash") {
+function pageBreakIcon(kind: "grip" | "arrow" | "trash" | "up" | "down") {
   const namespace = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(namespace, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -35,7 +35,11 @@ function pageBreakIcon(kind: "grip" | "arrow" | "trash") {
       "d",
       kind === "arrow"
         ? "M5 12h14m-6-6 6 6-6 6"
-        : "M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6",
+        : kind === "up"
+          ? "m18 15-6-6-6 6"
+          : kind === "down"
+            ? "m6 9 6 6 6-6"
+            : "M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6",
     );
     svg.append(path);
   }
@@ -136,6 +140,37 @@ export function movePageBreakAt(
     sourcePosition,
     targetPosition,
   );
+  if (!transaction) return false;
+  view.dispatch(closeHistory(transaction));
+  view.dispatch(closeHistory(view.state.tr).setMeta("addToHistory", false));
+  view.focus();
+  return true;
+}
+
+// 移动端不使用指针拖拽，通过显式按钮将分页符按顶层内容块精确上移/下移。
+function adjacentStepTarget(
+  state: EditorState,
+  source: number,
+  direction: -1 | 1,
+) {
+  const candidates = dragBoundaries(state, source).filter((item) => item.valid);
+  if (direction < 0) {
+    const before = candidates.filter((item) => item.position < source);
+    return before.length ? before[before.length - 1].position : null;
+  }
+  const after = candidates.find((item) => item.position > source);
+  return after ? after.position : null;
+}
+
+export function stepPageBreakAt(
+  view: EditorView,
+  sourcePosition: number,
+  direction: -1 | 1,
+) {
+  if (!view.editable || view.composing) return false;
+  const target = adjacentStepTarget(view.state, sourcePosition, direction);
+  if (target === null) return false;
+  const transaction = moveTransaction(view.state, sourcePosition, target);
   if (!transaction) return false;
   view.dispatch(closeHistory(transaction));
   view.dispatch(closeHistory(view.state.tr).setMeta("addToHistory", false));
@@ -315,6 +350,43 @@ export const CmsPagination = Extension.create({
           Decoration.widget(
             position + 1,
             (view, getPos) => {
+              const actions = document.createElement("span");
+              actions.className = "cms-page-break-actions";
+              const baseDisabled =
+                !view.editable ||
+                readPageBreaks(view.state.doc).some((b) => b.nested);
+              if (isAndroid()) {
+                for (const [dir, kind, text, labelText] of [
+                  [-1, "up", "上移", `上移第 ${page} 页后的分页`],
+                  [1, "down", "下移", `下移第 ${page} 页后的分页`],
+                ] as const) {
+                  const stepButton = document.createElement("button");
+                  stepButton.type = "button";
+                  stepButton.className = buttonVariants({
+                    variant: "ghost",
+                    size: "xs",
+                    className: "cms-page-break-step",
+                  });
+                  stepButton.dataset.cmsStepPageBreak = String(dir);
+                  stepButton.dataset.cmsStepPosition = String(position);
+                  stepButton.setAttribute("aria-label", labelText);
+                  stepButton.disabled =
+                    baseDisabled ||
+                    adjacentStepTarget(view.state, position, dir) === null;
+                  const stepLabel = document.createElement("span");
+                  stepLabel.textContent = text;
+                  stepButton.append(pageBreakIcon(kind), stepLabel);
+                  stepButton.addEventListener("mousedown", (event) =>
+                    event.preventDefault(),
+                  );
+                  stepButton.addEventListener("click", () => {
+                    const current = getPos();
+                    if (current !== undefined)
+                      stepPageBreakAt(view, current - 1, dir);
+                  });
+                  actions.append(stepButton);
+                }
+              }
               const button = document.createElement("button");
               button.type = "button";
               button.className = buttonVariants({
@@ -328,9 +400,7 @@ export const CmsPagination = Extension.create({
               label.textContent = "删除分页";
               button.append(pageBreakIcon("trash"), label);
               button.setAttribute("aria-label", `删除第 ${page} 页后的分页`);
-              button.disabled =
-                !view.editable ||
-                readPageBreaks(view.state.doc).some((b) => b.nested);
+              button.disabled = baseDisabled;
               button.addEventListener("mousedown", (event) =>
                 event.preventDefault(),
               );
@@ -338,7 +408,8 @@ export const CmsPagination = Extension.create({
                 const current = getPos();
                 if (current !== undefined) deletePageBreakAt(view, current - 1);
               });
-              return button;
+              actions.append(button);
+              return actions;
             },
             {
               key: `cms-page-break-delete-${page}`,
@@ -397,6 +468,14 @@ export const CmsPagination = Extension.create({
         .querySelectorAll<HTMLButtonElement>("[data-cms-delete-page-break]")
         .forEach((button) => {
           button.disabled = disabled;
+        });
+      view.dom
+        .querySelectorAll<HTMLButtonElement>("[data-cms-step-page-break]")
+        .forEach((button) => {
+          const dir = Number(button.dataset.cmsStepPageBreak) as -1 | 1;
+          const pos = Number(button.dataset.cmsStepPosition);
+          button.disabled =
+            disabled || adjacentStepTarget(view.state, pos, dir) === null;
         });
     };
     return [

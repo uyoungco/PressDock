@@ -131,6 +131,7 @@ export default function Login() {
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                   disabled={busy || !desktop}
+                  className="max-md:h-12"
                   aria-invalid={!!errors.username}
                   aria-describedby={
                     errors.username ? "username-error" : undefined
@@ -158,7 +159,7 @@ export default function Login() {
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     disabled={busy || !desktop}
-                    className="pr-11"
+                    className="pr-11 max-md:h-12"
                     aria-invalid={!!errors.password}
                     aria-describedby={
                       errors.password ? "password-error" : undefined
@@ -168,7 +169,7 @@ export default function Login() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="absolute top-0 right-0"
+                    className="absolute top-0 right-0 max-md:h-12 max-md:w-12"
                     onClick={() => setVisible(!visible)}
                     aria-label={visible ? "隐藏密码" : "显示密码"}
                     disabled={busy || !desktop}
@@ -197,7 +198,7 @@ export default function Login() {
               )}
               <Button
                 type="submit"
-                className="w-full"
+                className="w-full max-md:h-12"
                 disabled={busy || !desktop}
               >
                 {busy && <LoaderCircle className="size-4 animate-spin" />}

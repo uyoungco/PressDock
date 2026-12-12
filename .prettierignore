@@ -2,6 +2,8 @@ node_modules
 dist
 .tools
 .agents/skills
+.agents/plugins
+.dev/docs
 src-tauri/target
 src-tauri/gen
 package-lock.json

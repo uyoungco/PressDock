@@ -13,7 +13,17 @@ import {
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Cpu,
+  Download,
+  Info,
+  LockKeyhole,
+  Plug,
+  Sparkles,
+  Sun,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -40,6 +50,16 @@ import {
 import { settingsModules as modules } from "@/features/settings/modules";
 import { ConfigSyncStatus } from "@/features/settings-sync/ConfigBoundary";
 import { useSettingsActivity } from "@/features/settings-sync/activity";
+const moduleIcons = {
+  general: Sun,
+  harvest: Download,
+  "image-presets": LockKeyhole,
+  services: Plug,
+  "ai-models": Cpu,
+  "ai-templates": Sparkles,
+  about: Info,
+} as const;
+
 const mobileSettingsFallback = (
   <Skeleton aria-label="正在加载设置模块" className="h-64 w-full" />
 );
@@ -190,23 +210,32 @@ export default function MobileSettings({
               aria-label="设置模块"
               className="mobile-settings-modules flex flex-col"
             >
-              {modules.map(([id, label, description]) => (
-                <Button
-                  key={id}
-                  aria-label={label}
-                  variant="outline"
-                  className="h-auto justify-between whitespace-normal py-4 text-left"
-                  onClick={() => go(id)}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block">{label}</span>
-                    <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                      {description}
+              {modules.map(([id, label, description]) => {
+                const Icon = moduleIcons[id];
+                return (
+                  <Button
+                    key={id}
+                    aria-label={label}
+                    variant="outline"
+                    className="h-auto justify-between whitespace-normal py-3.5 text-left"
+                    onClick={() => go(id)}
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                      <Icon className="size-4" />
                     </span>
-                  </span>
-                  <ChevronRight data-icon="inline-end" />
-                </Button>
-              ))}
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium">{label}</span>
+                      <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                        {description}
+                      </span>
+                    </span>
+                    <ChevronRight
+                      data-icon="inline-end"
+                      className="text-muted-foreground"
+                    />
+                  </Button>
+                );
+              })}
             </nav>
           </ScrollArea>
         )}

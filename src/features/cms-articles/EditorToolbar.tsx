@@ -73,6 +73,7 @@ export function EditorToolbar({
   locked,
   sourceLocked,
   paginationOpen,
+  pageCount,
   canEdit,
   openLink,
   openSource,
@@ -87,6 +88,7 @@ export function EditorToolbar({
   locked: boolean;
   sourceLocked: boolean;
   paginationOpen: boolean;
+  pageCount?: number;
   canEdit: () => boolean;
   openLink: () => void;
   openSource: () => void;
@@ -128,15 +130,29 @@ export function EditorToolbar({
       aria-label="正文工具栏"
       className="sticky top-0 z-20 flex flex-wrap items-center gap-1 rounded-t-md border-b bg-popover p-1"
     >
-      {/* 手机只常显高频操作，其余命令共用当前编辑器和选区。 */}
+      {/* 手机采用单行横滑高频工具栏，常用格式一键直达，同时保留完整更多菜单。 */}
       {compactToolbar ? (
-        <>
+        <div className="no-scrollbar flex w-full min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto">
+          {action(
+            "撤销",
+            <UndoIcon />,
+            () => editor!.chain().focus().undo().run(),
+            !state?.undo,
+          )}
+          {action(
+            "重做",
+            <RedoIcon />,
+            () => editor!.chain().focus().redo().run(),
+            !state?.redo,
+          )}
+          <Separator orientation="vertical" className="mx-0.5 h-5 shrink-0" />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
+                className="shrink-0 px-2"
                 disabled={locked}
                 aria-label="正文样式"
                 onMouseDown={(event) => event.preventDefault()}
@@ -174,11 +190,30 @@ export function EditorToolbar({
           {action("加粗", <BoldIcon />, () =>
             editor!.chain().focus().toggleBold().run(),
           )}
+          {action("斜体", <ItalicIcon />, () =>
+            editor!.chain().focus().toggleItalic().run(),
+          )}
+          {action("下划线", <UnderlineIcon />, () =>
+            editor!.chain().focus().toggleUnderline().run(),
+          )}
+          {action("无序列表", <ListIcon />, () =>
+            editor!.chain().focus().toggleBulletList().run(),
+          )}
+          <Separator orientation="vertical" className="mx-0.5 h-5 shrink-0" />
           {action("上传图片", <ImagePlusIcon />, openFilePicker)}
+          {action("编辑链接", <LinkIcon />, openLink)}
+          {action(
+            "插入分页符",
+            <SeparatorHorizontalIcon />,
+            insertPageBreak,
+            state?.paginationBoundary == null,
+            { label: pageBreakShortcutLabel, keys: pageBreakShortcutKeys },
+          )}
           <Button
             type="button"
             size="sm"
             variant={paginationOpen ? "secondary" : "ghost"}
+            className="shrink-0 gap-1 px-2.5"
             disabled={locked}
             aria-expanded={paginationOpen}
             aria-haspopup="dialog"
@@ -188,7 +223,28 @@ export function EditorToolbar({
               if (canEdit()) openPagination();
             }}
           >
+            <BookOpenIcon className="size-4" />
             分页助手
+            {pageCount != null && (
+              <span
+                aria-hidden="true"
+                className="rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-primary"
+              >
+                {pageCount}页
+              </span>
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0"
+            aria-label="HTML 源码"
+            disabled={sourceLocked}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={openSource}
+          >
+            <CodeXmlIcon />
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -196,6 +252,7 @@ export function EditorToolbar({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                className="shrink-0"
                 aria-label="更多正文操作"
                 disabled={sourceLocked}
                 onMouseDown={(event) => event.preventDefault()}
@@ -295,9 +352,22 @@ export function EditorToolbar({
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-        </>
+        </div>
       ) : (
         <>
+          {action(
+            "撤销",
+            <UndoIcon />,
+            () => editor!.chain().focus().undo().run(),
+            !state?.undo,
+          )}
+          {action(
+            "重做",
+            <RedoIcon />,
+            () => editor!.chain().focus().redo().run(),
+            !state?.redo,
+          )}
+          <Separator orientation="vertical" className="h-5" />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -443,55 +513,61 @@ export function EditorToolbar({
           <Separator orientation="vertical" className="h-5" />
           {action("编辑链接", <LinkIcon />, openLink)}
           {action("上传图片", <ImagePlusIcon />, openFilePicker)}
-          {action(
-            "插入分页符",
-            <SeparatorHorizontalIcon />,
-            insertPageBreak,
-            state?.paginationBoundary == null,
-            { label: pageBreakShortcutLabel, keys: pageBreakShortcutKeys },
-          )}
-          <Button
-            type="button"
-            variant={paginationOpen ? "secondary" : "ghost"}
-            size="sm"
-            disabled={locked}
-            aria-expanded={paginationOpen}
-            aria-haspopup="dialog"
-            aria-controls="cms-pagination-assistant"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              if (canEdit()) openPagination();
-            }}
-          >
-            <BookOpenIcon data-icon="inline-start" />
-            分页助手
-          </Button>
-          {action(
-            "撤销",
-            <UndoIcon />,
-            () => editor!.chain().focus().undo().run(),
-            !state?.undo,
-          )}
-          {action(
-            "重做",
-            <RedoIcon />,
-            () => editor!.chain().focus().redo().run(),
-            !state?.redo,
-          )}
-          <Separator orientation="vertical" className="h-5" />
-          <ToolHint label="HTML 源码">
+          <div className="article-toolbar-right">
+            <ToolHint label={`插入分页符（${pageBreakShortcutLabel}）`}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="article-toolbar-break"
+                aria-label="插入分页符"
+                aria-keyshortcuts={pageBreakShortcutKeys}
+                disabled={locked || state?.paginationBoundary == null}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  if (canEdit()) insertPageBreak();
+                }}
+              >
+                <SeparatorHorizontalIcon data-icon="inline-start" />
+                <span aria-hidden="true">插分页</span>
+              </Button>
+            </ToolHint>
             <Button
               type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="HTML 源码"
-              disabled={sourceLocked}
+              variant={paginationOpen ? "secondary" : "ghost"}
+              size="sm"
+              className="article-toolbar-pagination"
+              disabled={locked}
+              aria-expanded={paginationOpen}
+              aria-haspopup="dialog"
+              aria-controls="cms-pagination-assistant"
               onMouseDown={(event) => event.preventDefault()}
-              onClick={openSource}
+              onClick={() => {
+                if (canEdit()) openPagination();
+              }}
             >
-              <CodeXmlIcon />
+              <BookOpenIcon data-icon="inline-start" />
+              分页助手
+              {pageCount != null && (
+                <span aria-hidden="true" className="article-toolbar-count">
+                  {pageCount} 页
+                </span>
+              )}
             </Button>
-          </ToolHint>
+            <ToolHint label="HTML 源码">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="HTML 源码"
+                disabled={sourceLocked}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={openSource}
+              >
+                <CodeXmlIcon />
+              </Button>
+            </ToolHint>
+          </div>
         </>
       )}
     </div>
